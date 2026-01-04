@@ -1,0 +1,10 @@
+services:
+  pricewatch:
+    image: builder555/pricewatch:latest
+    container_name: pricewatch
+    env_file:
+      - .env
+    volumes:
+      - ./data/:/app/app/db/data/
+    ports:
+      - 8700:8700

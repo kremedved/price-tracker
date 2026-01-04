@@ -1,0 +1,11 @@
+services:
+  pricewatch:
+    build:
+      context: .
+    container_name: pricewatch
+    env_file:
+      - .env
+    volumes:
+      - ./:/app/
+    ports:
+      - 8700:8700

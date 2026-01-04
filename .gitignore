@@ -1,0 +1,61 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Bytecode / cache
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# ---- Virtual environments ----
+.venv/
+venv/
+env/
+py_envs/
+pip-wheel-metadata/
+
+# ---- Environment / secrets ----
+.env
+.env.*
+!.env.example
+
+# ---- Packaging ----
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ---- IDEs / OS ----
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# ---- Logs ----
+*.log
+logs/
+tmp/
+*.out
+
+# ---- Databases / data ----
+*.sqlite
+*.sqlite3
+*.db
+data/
+app/db/data/
+
+# ---- Docker ----
+**/.dockerignore
+
+# ---- Coverage ----
+.coverage
+htmlcov/
+coverage.xml
+
+# ---- Jupyter ----
+.ipynb_checkpoints/
+
+log.txt
+error.txt

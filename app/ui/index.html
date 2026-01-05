@@ -45,6 +45,9 @@
             background-color: rgba(255,255,255,0.1);
             border-radius:6px;
         }
+        .dragging {
+          opacity: 0.6;
+        }
       .column {
             flex: 1;
             flex-basis: 0;
@@ -161,6 +164,12 @@
           display: flex;
           flex-direction: column;
         }
+        .draggable-row {
+          cursor: grab;
+        }
+        .draggable-row:active {
+          cursor: grabbing;
+        }
         .price-list {
           display: flex;
           flex-direction: column;
@@ -204,7 +213,13 @@
             v-for="(item, index) in filteredItems"
             :key="item.id"
             class="columns alternate-row-colors p-1"
+            :class="{'dragging': dragIndex === index, 'draggable-row': item.isSaved && !item.isEditing && !item.isProcessing}"
             :style="item.isEditing ? { 'background-color': 'transparent' } : {}"
+            :draggable="item.isSaved && !item.isEditing && !item.isProcessing"
+            @dragstart="onDragStart(index, $event)"
+            @dragover="onDragOver(index, $event)"
+            @drop="onDrop(index)"
+            @dragend="onDragEnd"
         >
             <div class="column is-8" v-if="!item.isEditing">
                 <div class="item-info">
@@ -331,6 +346,20 @@
                 throw new Error(text);
             }
             return Number(text);
+        };
+        const apiReorderItems = async (order) => {
+            const response = await fetch(`${baseURl}/items/reorder`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ order })
+            });
+            const text = await response.text();
+            if (!response.ok) {
+                console.error(text);
+                throw new Error(text);
+            }
         };
         const apiUpdateItem = async (index, item) => {
             const response = await fetch(`${baseURl}/items/${index}`, {
@@ -473,12 +502,13 @@
 
             const items = ref([]);
             const searchTerm = ref('');
+            const dragIndex = ref(null);
             const isAddingNewItem = computed(() => items.value?.length && !items?.value[0]?.isSaved);
             async function fetchAllItems() {
               try {
                 isProcessing.value = true;
                 const fetchedItems = await apiGetItems();
-                items.value = fetchedItems.map(item => {
+                items.value = fetchedItems.map((item, index) => {
                   const imageUrl = item.image_url || item.imageUrl || '';
                   const linkUrl = item.link_url || item.linkUrl || '';
                   const lastFetchDate = getLatestFetchDate(item);
@@ -495,6 +525,7 @@
                     isSaved: true,
                     isEditing: false,
                     isProcessing: false,
+                    orderKey: index,
                     lastFetchDate,
                   }
                 });
@@ -541,6 +572,57 @@
         
             const modifyItem = (index) => {
               items.value[index].isEditing = true;
+            };
+
+            const onDragStart = (index, event) => {
+              if (isAddingNewItem.value) {
+                return;
+              }
+              const item = items.value[index];
+              if (!item?.isSaved || item.isEditing || item.isProcessing) {
+                return;
+              }
+              dragIndex.value = index;
+              if (event?.dataTransfer) {
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', '');
+              }
+            };
+
+            const onDragOver = (index, event) => {
+              if (dragIndex.value === null || dragIndex.value === index) {
+                return;
+              }
+              event.preventDefault();
+              if (event?.dataTransfer) {
+                event.dataTransfer.dropEffect = 'move';
+              }
+            };
+
+            const onDrop = async (index) => {
+              if (dragIndex.value === null || dragIndex.value === index) {
+                dragIndex.value = null;
+                return;
+              }
+              const fromIndex = dragIndex.value;
+              dragIndex.value = null;
+              const before = items.value.slice();
+              const [moved] = items.value.splice(fromIndex, 1);
+              items.value.splice(index, 0, moved);
+              try {
+                const order = items.value.map((item) => item.orderKey);
+                await apiReorderItems(order);
+                items.value.forEach((item, idx) => {
+                  item.orderKey = idx;
+                });
+              } catch (error) {
+                items.value = before;
+                alert('Failed to save item order. Check the server log.');
+              }
+            };
+
+            const onDragEnd = () => {
+              dragIndex.value = null;
             };
 
             const parseUrls = (urlsText) => {
@@ -602,6 +684,11 @@
               isAddingNewItem,
               isTooOld,
               items,
+              dragIndex,
+              onDragEnd,
+              onDragOver,
+              onDragStart,
+              onDrop,
               latestDate,
               modifyItem,
               saveItem,

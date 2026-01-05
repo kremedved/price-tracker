@@ -211,6 +211,21 @@ class SimpleWebServer(BaseHTTPRequestHandler):
         content_length = int(self.headers["Content-Length"])
         post_data = self.rfile.read(content_length)
         data = json.loads(post_data)
+        path = self.path.strip("/")
+        if path == "items/reorder":
+            order = data.get("order")
+            items = item_service.get_items()
+            if (
+                not isinstance(order, list)
+                or len(order) != len(items)
+                or sorted(order) != list(range(len(items)))
+            ):
+                self.__send_response(400, "Invalid order payload")
+                return
+            reordered = [items[i] for i in order]
+            item_repo.save_items(reordered)
+            self.__send_response(200, "Success")
+            return
         urls = _normalize_urls(data)
         if not urls:
             self.__send_response(400, "Must provide at least one URL")

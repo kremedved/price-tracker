@@ -477,7 +477,11 @@
               if (value === null || value === undefined || Number.isNaN(value)) {
                 return '-';
               }
-              return `${value}`;
+              const n = Number(value);
+              if (!Number.isFinite(n)) {
+                return '-';
+              }
+              return Math.round(n).toLocaleString('uk-UA');
             };
 
             const imageSrc = (url) => {

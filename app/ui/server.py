@@ -6,20 +6,51 @@ from app.readers import get_item_price_with_retries, SiteNotSupported
 from typing import Union
 
 
-def fetch_price_and_add_item(name: str, url: str):
-    price = get_item_price_with_retries(url)
-    i = Item(name=name, url=url)
-    i.price = price
-    item_service.add_item(i)
+def _normalize_urls(data: dict) -> list[str]:
+    urls = data.get("urls")
+    if isinstance(urls, str):
+        urls = [urls]
+    if not urls and data.get("url"):
+        urls = [data["url"]]
+    if not urls:
+        return []
+    return [url for url in urls if isinstance(url, str) and url.strip()]
 
 
-def update_item_and_fetch_price(item_index: int, name: str, url: str):
+def _try_fetch_price(url: str) -> float | None:
+    try:
+        return get_item_price_with_retries(url)
+    except SiteNotSupported:
+        raise
+    except Exception as exc:
+        print(f"Failed to fetch price for {url}: {exc}")
+        return None
+
+
+def fetch_price_and_add_item(name: str, urls: list[str]):
+    deduped_urls = list(dict.fromkeys(urls))
+    item = Item(name=name, urls=deduped_urls)
+    for url in deduped_urls:
+        price = _try_fetch_price(url)
+        if price is not None:
+            item.add_price(url, price)
+    item_service.add_item(item)
+
+
+def update_item_and_fetch_price(item_index: int, name: str, urls: list[str]):
     items = item_service.get_items()
     item = items[item_index]
-    if item.url != url:
-        item.price = get_item_price_with_retries(url)
+    deduped_urls = list(dict.fromkeys(urls))
+    removed_urls = set(item.urls) - set(deduped_urls)
+    for url in removed_urls:
+        item.prices.pop(url, None)
+    item.urls = deduped_urls
+    for url in deduped_urls:
+        if not item.prices.get(url):
+            price = _try_fetch_price(url)
+            if price is not None:
+                item.add_price(url, price)
     item.name = name
-    item.url = url
     item_service.update_item(item_index, item)
 
 
@@ -49,9 +80,13 @@ class SimpleWebServer(BaseHTTPRequestHandler):
         put_data = self.rfile.read(content_length)
 
         data = json.loads(put_data)
+        urls = _normalize_urls(data)
+        if not urls:
+            self.__send_response(400, "Must provide at least one URL")
+            return
         item_index = int(self.path.split("/")[-1])
         try:
-            update_item_and_fetch_price(item_index, data["name"], data["url"])
+            update_item_and_fetch_price(item_index, data["name"], urls)
         except SiteNotSupported as e:
             self.__send_response(400, str(e))
             return
@@ -61,8 +96,12 @@ class SimpleWebServer(BaseHTTPRequestHandler):
         content_length = int(self.headers["Content-Length"])
         post_data = self.rfile.read(content_length)
         data = json.loads(post_data)
+        urls = _normalize_urls(data)
+        if not urls:
+            self.__send_response(400, "Must provide at least one URL")
+            return
         try:
-            fetch_price_and_add_item(data["name"], data["url"])
+            fetch_price_and_add_item(data["name"], urls)
         except SiteNotSupported as e:
             self.__send_response(400, str(e))
             return

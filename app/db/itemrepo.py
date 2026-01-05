@@ -4,7 +4,12 @@ from .dataclasses import Item
 
 
 def is_data_old_format(data: list[dict]) -> bool:
-    return len(data) > 0 and "prices" not in data[0]
+    if not data:
+        return False
+    sample = data[0]
+    if "urls" not in sample:
+        return True
+    return isinstance(sample.get("prices"), list)
 
 
 def update_data_to_new_format(data: list[dict]) -> list[dict]:
@@ -24,7 +29,11 @@ class ItemRepository:
             return []
         with open(self.db_path, "r") as f:
             items = json.load(f)
-            return [Item(**item) for item in items]
+        if is_data_old_format(items):
+            items = update_data_to_new_format(items)
+            with open(self.db_path, "w+") as f:
+                json.dump(items, f)
+        return [Item(**item) for item in items]
 
     def save_items(self, items: list[Item]):
         if not os.path.exists(os.path.dirname(self.db_path)):

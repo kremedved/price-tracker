@@ -18,26 +18,30 @@ async def main():
     items = item_service.get_items()
     with httpx.Client() as client:
         for index, item in enumerate(items):
-            current_time = datetime.now()
-            print(f"[{current_time}] Checking {item.name}...", end="")
-            try:
-                price = get_item_price_with_retries(item.url, client=client)
-            except KeyboardInterrupt:
-                return
-            except Exception:
-                print("error")
+            if not item.urls:
                 continue
-            print(f"UAH {price}")
-            sleep(2)
-            if price != item.price:
-                print("Price has changed!")
-                msg = (
-                    f"Price has changed for {item.name} "
-                    + f"from UAH {item.price} to UAH {price}. "
-                    + f"Check it out: {item.url}"
-                )
-                await notify(msg)
-            item.price = price
+            for url in item.urls:
+                current_time = datetime.now()
+                print(f"[{current_time}] Checking {item.name} @ {url}...", end="")
+                try:
+                    price = get_item_price_with_retries(url, client=client)
+                except KeyboardInterrupt:
+                    return
+                except Exception:
+                    print("error")
+                    continue
+                print(f"UAH {price}")
+                sleep(2)
+                previous_price = item.latest_price(url)
+                if price != previous_price:
+                    print("Price has changed!")
+                    msg = (
+                        f"Price has changed for {item.name} "
+                        + f"at {url} from UAH {previous_price} to UAH {price}. "
+                        + f"Check it out: {url}"
+                    )
+                    await notify(msg)
+                item.add_price(url, price)
             item_service.update_item(index, item)
 
 

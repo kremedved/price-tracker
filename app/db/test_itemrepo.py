@@ -8,7 +8,13 @@ from .dataclasses import Item
 
 @pytest.fixture
 def sample_items():
-    return [{"name": "Item1", "url": "http://item1.com", "prices": []}]
+    return [
+        {
+            "name": "Item1",
+            "urls": ["http://item1.com"],
+            "prices": {"http://item1.com": []},
+        }
+    ]
 
 
 def test_get_items_when_file_exists(sample_items):
@@ -57,26 +63,31 @@ def test_create_dir_if_not_exists():
 
 
 def test_can_get_price_history():
-    prices = [("2021-10-15T13:00:12", 10.0), ("2021-10-15T14:00:12", 15.0)]
-    item = Item(name="item1", url="http://example.com", prices=prices)
+    url = "http://example.com"
+    prices = {
+        url: [("2021-10-15T13:00:12", 10.0), ("2021-10-15T14:00:12", 15.0)]
+    }
+    item = Item(name="item1", urls=[url], prices=prices)
     assert item.prices == prices
 
 
 def test_setting_price_adds_it_to_history():
-    item = Item(name="item1", url="http://example.com")
+    url = "http://example.com"
+    item = Item(name="item1", urls=[url])
     with patch("app.db.dataclasses.datetime") as mock_datetime:
-        assert item.prices == []
+        assert item.prices[url] == []
         mock_datetime.now.return_value = datetime(2021, 10, 15, 13, 0, 19)
         item.price = 10.0
         mock_datetime.now.return_value = datetime(2021, 10, 15, 15, 0, 19)
         item.price = 8.99
-        assert item.prices == [
+        assert item.prices[url] == [
             ("2021-10-15T13:00:19Z", 10.0),
             ("2021-10-15T15:00:19Z", 8.99),
         ]
 
 
 def test_can_get_current_price_for_item():
-    prices = [("2021-10-15T13:00:12Z", 10.0), ("2021-10-15T14:00:12Z", 15.0)]
-    item = Item(name="item1", url="http://example.com", prices=prices)
-    assert item.price == 15.0
+    url = "http://example.com"
+    prices = {url: [("2021-10-15T13:00:12Z", 10.0), ("2021-10-15T14:00:12Z", 15.0)]}
+    item = Item(name="item1", urls=[url], prices=prices)
+    assert item.latest_price(url) == 15.0

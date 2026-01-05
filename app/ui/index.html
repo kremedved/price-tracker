@@ -135,6 +135,21 @@
         .actions > *:not(:last-child) {
           margin-left: 0.5rem;
         }
+        .price-list {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          gap: 0.2rem;
+          text-align: right;
+        }
+        .price-entry {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+        }
+        .price-entry a {
+          font-size: 0.8rem;
+        }
     </style>
 </head>
 <body>
@@ -161,11 +176,18 @@
             :style="item.isEditing ? { 'background-color': 'transparent' } : {}"
         >
             <div class="column is-8" v-if="!item.isEditing">
-                <a :href="item.url" target="blank_">{{ item.name }}</a><br>
-                <h6 class="p-0 m-0" :class="{'warning': isTooOld(item.lastFetchDate)}">Last price fetched: {{ utcToLocal(item.lastFetchDate) }}</h6>
+                <strong>{{ item.name }}</strong><br>
+                <h6 class="p-0 m-0" :class="{'warning': isTooOld(item.lastFetchDate)}">
+                  Last price fetched: {{ item.lastFetchDate ? utcToLocal(item.lastFetchDate) : '-' }}
+                </h6>
             </div>
             <div class="column is-4 align-right actions" v-if="!item.isEditing">
-                UAH {{ item.prices[item.prices.length - 1][1] }}
+                <div class="price-list">
+                  <div v-for="entry in sortedPrices(item)" :key="entry.url" class="price-entry">
+                    <div>{{ formatPrice(entry.price) }}</div>
+                    <a v-if="entry.url" :href="entry.url" target="blank_">{{ displayUrl(entry.url) }}</a>
+                  </div>
+                </div>
                 <div
                   tabindex="0"
                   @click="modifyItem(index)"
@@ -192,13 +214,12 @@
                   placeholder="Display Name"
                   class="column is-12-mobile"
                 >
-                <input
-                  type="url"
-                  v-model="item.url"
-                  placeholder="URL"
-                  pattern="https://.*"
+                <textarea
+                  v-model="item.urlsText"
+                  placeholder="URLs (one per line)"
+                  rows="3"
                   class="column is-12-mobile"
-                >
+                ></textarea>
                 <button
                   @click="saveItem(index)"
                   class="info"
@@ -277,10 +298,79 @@
               const seconds = pad(date.getSeconds());
               return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
             };
+
+            const normalizeUrls = (item) => {
+              if (Array.isArray(item.urls) && item.urls.length) {
+                return item.urls;
+              }
+              if (item.url) {
+                return [item.url];
+              }
+              return [];
+            };
+
+            const normalizePrices = (item) => {
+              if (Array.isArray(item.prices)) {
+                const urls = normalizeUrls(item);
+                if (urls.length) {
+                  return { [urls[0]]: item.prices };
+                }
+                return {};
+              }
+              if (item.prices && typeof item.prices === 'object') {
+                return item.prices;
+              }
+              return {};
+            };
+
+            const sortedPrices = (item) => {
+              const pricesByUrl = normalizePrices(item);
+              const urls = normalizeUrls(item);
+              const allUrls = Array.from(new Set([...urls, ...Object.keys(pricesByUrl)]));
+              return allUrls.map((url) => {
+                const history = pricesByUrl[url] || [];
+                if (history.length) {
+                  const lastEntry = history[history.length - 1];
+                  return { url, price: lastEntry[1], timestamp: lastEntry[0] };
+                }
+                return { url, price: null, timestamp: null };
+              }).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+            };
+
+            const getLatestFetchDate = (item) => {
+              const entries = sortedPrices(item);
+              let latest = null;
+              entries.forEach((entry) => {
+                if (entry.timestamp) {
+                  if (!latest || new Date(entry.timestamp) > new Date(latest)) {
+                    latest = entry.timestamp;
+                  }
+                }
+              });
+              return latest;
+            };
+
+            const formatPrice = (value) => {
+              if (value === null || value === undefined || Number.isNaN(value)) {
+                return 'UAH -';
+              }
+              return `UAH ${value}`;
+            };
+
+            const displayUrl = (url) => {
+              try {
+                return new URL(url).host;
+              } catch (error) {
+                return url;
+              }
+            };
             
             const latestDate = ref(new Date(0));
 
             const isTooOld = (itemFetchDate) => {
+              if (!itemFetchDate) {
+                return false;
+              }
               return new Date(latestDate.value).getTime() - new Date(itemFetchDate).getTime() > 600000;
             };
 
@@ -292,14 +382,18 @@
                 isProcessing.value = true;
                 const fetchedItems = await apiGetItems();
                 items.value = fetchedItems.map(item => {
-                  const date = new Date(item.prices[item.prices.length - 1][0]);
-                  if (date > latestDate.value) latestDate.value = date;
+                  const lastFetchDate = getLatestFetchDate(item);
+                  if (lastFetchDate) {
+                    const date = new Date(lastFetchDate);
+                    if (date > latestDate.value) latestDate.value = date;
+                  }
                   return {
                     ...item,
+                    urlsText: normalizeUrls(item).join('\n'),
                     isSaved: true,
                     isEditing: false,
                     isProcessing: false,
-                    lastFetchDate: item.prices[item.prices.length - 1][0],
+                    lastFetchDate,
                   }
                 });
               } catch (error) {
@@ -320,7 +414,7 @@
               searchTerm.value = '';
               items.value.unshift({
                 name: '',
-                url: '',
+                urlsText: '',
                 isSaved: false,
                 isEditing: true
               });
@@ -343,17 +437,29 @@
             const modifyItem = (index) => {
               items.value[index].isEditing = true;
             };
+
+            const parseUrls = (urlsText) => {
+              return urlsText
+                .split(/[\n,]+/)
+                .map((url) => url.trim())
+                .filter((url) => url.length);
+            };
         
             const saveItem = async (index) => {
               const item = items.value[index];
-              const { name, url } = item;
+              const name = item.name;
+              const urls = parseUrls(item.urlsText || '');
+              if (!urls.length) {
+                alert('Please provide at least one URL.');
+                return;
+              }
               item.isProcessing = true;
               try {
                 if (!item.isSaved) {
-                  await apiAddItem({ name, url });
+                  await apiAddItem({ name, urls });
                 }
                 else {
-                  await apiUpdateItem(index, { name, url });
+                  await apiUpdateItem(index, { name, urls });
                 }
                 await fetchAllItems();
                 item.isSaved = true;
@@ -381,7 +487,9 @@
               addItem,
               cancelEdit,
               deleteItem,
+              displayUrl,
               filteredItems,
+              formatPrice,
               isAddingNewItem,
               isTooOld,
               items,
@@ -389,6 +497,7 @@
               modifyItem,
               saveItem,
               searchTerm,
+              sortedPrices,
               utcToLocal,
             };
           }

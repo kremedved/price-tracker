@@ -8,13 +8,13 @@ def fake_items():
     return [
         {
             "name": "Item1",
-            "url": "http://example.com",
-            "prices": [("2021-10-15T13:00:12", 15.0)],
+            "urls": ["http://example.com"],
+            "prices": {"http://example.com": [("2021-10-15T13:00:12", 15.0)]},
         },
         {
             "name": "Item2",
-            "url": "http://example.org",
-            "prices": [("2021-10-15T13:00:12", 12.0)],
+            "urls": ["http://example.org"],
+            "prices": {"http://example.org": [("2021-10-15T13:00:12", 12.0)]},
         },
     ]
 
@@ -48,7 +48,7 @@ def test_get_items(service, fake_items):
 
 def test_add_item(service):
     items_before_insert = service.get_items()
-    new_item = Item(name="Item3", url="http://example.net")
+    new_item = Item(name="Item3", urls=["http://example.net"])
     service.add_item(new_item)
     items_after_insert = service.get_items()
     assert len(items_after_insert) == len(items_before_insert) + 1
@@ -61,7 +61,7 @@ def test_adding_wrong_item_type_raises_exception(service):
 
 
 def test_update_item(service):
-    new_item = Item(name="Item123Random", url="http://example.net")
+    new_item = Item(name="Item123Random", urls=["http://example.net"])
     service.update_item(0, new_item)
     items = service.get_items()
     assert items[0] == new_item

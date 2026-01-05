@@ -13,6 +13,9 @@ def sample_items():
             "name": "Item1",
             "urls": ["http://item1.com"],
             "prices": {"http://item1.com": []},
+            "availability": {"http://item1.com": True},
+            "image_url": None,
+            "notify_out_of_stock": True,
         }
     ]
 
@@ -67,7 +70,8 @@ def test_can_get_price_history():
     prices = {
         url: [("2021-10-15T13:00:12", 10.0), ("2021-10-15T14:00:12", 15.0)]
     }
-    item = Item(name="item1", urls=[url], prices=prices)
+    availability = {url: True}
+    item = Item(name="item1", urls=[url], prices=prices, availability=availability)
     assert item.prices == prices
 
 
@@ -89,5 +93,6 @@ def test_setting_price_adds_it_to_history():
 def test_can_get_current_price_for_item():
     url = "http://example.com"
     prices = {url: [("2021-10-15T13:00:12Z", 10.0), ("2021-10-15T14:00:12Z", 15.0)]}
-    item = Item(name="item1", urls=[url], prices=prices)
+    availability = {url: True}
+    item = Item(name="item1", urls=[url], prices=prices, availability=availability)
     assert item.latest_price(url) == 15.0

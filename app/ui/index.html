@@ -176,6 +176,14 @@
         .price-entry a {
           font-size: 0.8rem;
         }
+        .price-unavailable {
+          text-decoration: line-through;
+          opacity: 0.7;
+        }
+        .availability-label {
+          font-size: 0.75rem;
+          color: #a00;
+        }
     </style>
 </head>
 <body>
@@ -217,7 +225,12 @@
             <div class="column is-4 align-right actions" v-if="!item.isEditing">
                 <div class="price-list">
                   <div v-for="entry in sortedPrices(item)" :key="entry.url" class="price-entry">
-                    <div>{{ formatPrice(entry.price) }}</div>
+                    <div :class="{'price-unavailable': entry.available === false}">
+                      {{ formatPrice(entry.price) }}
+                    </div>
+                    <div v-if="entry.available === false" class="availability-label">
+                      Out of stock
+                    </div>
                     <a v-if="entry.url" :href="entry.url" target="blank_">{{ displayUrl(entry.url) }}</a>
                   </div>
                 </div>
@@ -253,6 +266,10 @@
                   placeholder="Image URL (optional)"
                   class="column is-12-mobile"
                 >
+                <label class="column is-12-mobile">
+                  <input type="checkbox" v-model="item.notify_out_of_stock">
+                  Notify when out of stock
+                </label>
                 <textarea
                   v-model="item.urlsText"
                   placeholder="URLs (one per line)"
@@ -362,17 +379,35 @@
               return {};
             };
 
+            const normalizeAvailability = (item) => {
+              if (item.availability && typeof item.availability === 'object') {
+                return item.availability;
+              }
+              return {};
+            };
+
             const sortedPrices = (item) => {
               const pricesByUrl = normalizePrices(item);
+              const availabilityByUrl = normalizeAvailability(item);
               const urls = normalizeUrls(item);
               const allUrls = Array.from(new Set([...urls, ...Object.keys(pricesByUrl)]));
               return allUrls.map((url) => {
                 const history = pricesByUrl[url] || [];
                 if (history.length) {
                   const lastEntry = history[history.length - 1];
-                  return { url, price: lastEntry[1], timestamp: lastEntry[0] };
+                  return {
+                    url,
+                    price: lastEntry[1],
+                    timestamp: lastEntry[0],
+                    available: availabilityByUrl[url],
+                  };
                 }
-                return { url, price: null, timestamp: null };
+                return {
+                  url,
+                  price: null,
+                  timestamp: null,
+                  available: availabilityByUrl[url],
+                };
               }).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
             };
 
@@ -437,6 +472,7 @@
                   return {
                     ...item,
                     image_url: imageUrl,
+                    notify_out_of_stock: item.notify_out_of_stock !== false,
                     urlsText: normalizeUrls(item).join('\n'),
                     isSaved: true,
                     isEditing: false,
@@ -463,6 +499,7 @@
               items.value.unshift({
                 name: '',
                 image_url: '',
+                notify_out_of_stock: true,
                 urlsText: '',
                 isSaved: false,
                 isEditing: true
@@ -503,13 +540,14 @@
                 return;
               }
               const image_url = item.image_url || '';
+              const notify_out_of_stock = item.notify_out_of_stock !== false;
               item.isProcessing = true;
               try {
                 if (!item.isSaved) {
-                  await apiAddItem({ name, urls, image_url });
+                  await apiAddItem({ name, urls, image_url, notify_out_of_stock });
                 }
                 else {
-                  await apiUpdateItem(index, { name, urls, image_url });
+                  await apiUpdateItem(index, { name, urls, image_url, notify_out_of_stock });
                 }
                 await fetchAllItems();
                 item.isSaved = true;

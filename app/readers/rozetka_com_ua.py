@@ -3,7 +3,7 @@ from __future__ import annotations
 import html as ihtml
 import json
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 
 import httpx
 
@@ -160,6 +160,109 @@ def _price_from_availability_block(html: str) -> Optional[float]:
     return price
 
 
+def _availability_from_html(html: str) -> Optional[bool]:
+    h = ihtml.unescape(html)
+    raw = h.lower()
+    out_json = [
+        r'"availability"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"availabilitystatus"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"sell_status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"is_available"\s*:\s*false',
+        r'"isavailable"\s*:\s*false',
+        r'"available"\s*:\s*false',
+        r'"in_stock"\s*:\s*false',
+        r'"instock"\s*:\s*false',
+        r'data-availability\s*=\s*"0"',
+        r'data-available\s*=\s*"false"',
+    ]
+    in_json = [
+        r'"availability"\s*:\s*"(in_stock|available)"',
+        r'"availabilitystatus"\s*:\s*"(in_stock|available)"',
+        r'"is_available"\s*:\s*true',
+        r'"isavailable"\s*:\s*true',
+        r'"available"\s*:\s*true',
+        r'"in_stock"\s*:\s*true',
+        r'"instock"\s*:\s*true',
+        r'data-availability\s*=\s*"1"',
+        r'data-available\s*=\s*"true"',
+    ]
+    for pattern in out_json:
+        if re.search(pattern, raw, flags=re.IGNORECASE):
+            return False
+    for pattern in in_json:
+        if re.search(pattern, raw, flags=re.IGNORECASE):
+            return True
+
+    text = re.sub(r"<[^>]+>", " ", h)
+    text = re.sub(r"\s+", " ", text)
+    out_patterns = [
+        r"нема[є]?\s+в\s+наявност",
+        r"нет\s+в\s+наличии",
+        r"out\s+of\s+stock",
+    ]
+    in_patterns = [
+        r"є\s+в\s+наявност",
+        r"в\s+наличии",
+        r"in\s+stock",
+    ]
+    for pattern in out_patterns:
+        if re.search(pattern, text, flags=re.IGNORECASE):
+            return False
+    for pattern in in_patterns:
+        if re.search(pattern, text, flags=re.IGNORECASE):
+            return True
+    return None
+
+
+def _availability_from_jsonld(html: str) -> Optional[bool]:
+    scripts = re.findall(
+        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+    for raw in scripts:
+        raw = ihtml.unescape(raw).strip()
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except Exception:
+            continue
+
+        for d in _walk(data):
+            typ = d.get("@type")
+            is_product = (
+                (isinstance(typ, str) and typ.lower() == "product")
+                or (
+                    isinstance(typ, list)
+                    and any(isinstance(t, str) and t.lower() == "product" for t in typ)
+                )
+            )
+            if not is_product:
+                continue
+
+            offers = d.get("offers")
+            if isinstance(offers, list):
+                offers = next((o for o in offers if isinstance(o, dict)), None)
+            if not isinstance(offers, dict):
+                continue
+
+            availability = offers.get("availability")
+            if isinstance(availability, dict):
+                availability = availability.get("@id") or availability.get("url")
+            if not isinstance(availability, str):
+                continue
+            availability = availability.lower()
+            if "outofstock" in availability:
+                return False
+            if "instock" in availability:
+                return True
+
+    return None
+
+
 def get_price(url: str, client: httpx.Client) -> float:
     r = client.get(url, headers=_HEADERS, follow_redirects=True, timeout=25.0)
     r.raise_for_status()
@@ -173,3 +276,19 @@ def get_price(url: str, client: httpx.Client) -> float:
         raise ValueError("Could not extract price from Rozetka page (layout may have changed).")
 
     return float(price)
+
+
+def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], bool]:
+    r = client.get(url, headers=_HEADERS, follow_redirects=True, timeout=25.0)
+    r.raise_for_status()
+    html = r.text
+
+    availability = _availability_from_jsonld(html)
+    if availability is None:
+        availability = _availability_from_html(html)
+
+    price = _price_from_jsonld(html)
+    if price is None:
+        price = _price_from_availability_block(html)
+
+    return price, availability if availability is not None else True

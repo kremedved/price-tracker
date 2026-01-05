@@ -10,11 +10,17 @@ def fake_items():
             "name": "Item1",
             "urls": ["http://example.com"],
             "prices": {"http://example.com": [("2021-10-15T13:00:12", 15.0)]},
+            "availability": {"http://example.com": True},
+            "image_url": None,
+            "notify_out_of_stock": True,
         },
         {
             "name": "Item2",
             "urls": ["http://example.org"],
             "prices": {"http://example.org": [("2021-10-15T13:00:12", 12.0)]},
+            "availability": {"http://example.org": True},
+            "image_url": None,
+            "notify_out_of_stock": True,
         },
     ]
 

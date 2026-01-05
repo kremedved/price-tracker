@@ -10,6 +10,8 @@ class Item:
     urls: List[str] = field(default_factory=list)
     prices: Dict[str, List[Tuple[str, float]]] = field(default_factory=dict)
     image_url: Optional[str] = None
+    availability: Dict[str, bool] = field(default_factory=dict)
+    notify_out_of_stock: bool = True
 
     def __init__(
         self,
@@ -20,6 +22,8 @@ class Item:
         last_price: Optional[float] = None,
         image_url: Optional[str] = None,
         imageUrl: Optional[str] = None,
+        availability: Optional[Dict[str, bool]] = None,
+        notify_out_of_stock: Optional[bool] = True,
     ):
         self.name = name
         self.image_url = image_url or imageUrl
@@ -41,6 +45,12 @@ class Item:
         for url_value in self.urls:
             prices_by_url.setdefault(url_value, [])
         self.prices = prices_by_url
+
+        availability_by_url: Dict[str, bool] = {}
+        if isinstance(availability, dict):
+            availability_by_url = deepcopy(availability)
+        self.availability = availability_by_url
+        self.notify_out_of_stock = True if notify_out_of_stock is None else notify_out_of_stock
 
         if last_price is not None and self.urls:
             self.add_price(self.urls[0], last_price)
@@ -67,6 +77,13 @@ class Item:
             timestamp = datetime.now().replace(microsecond=0).isoformat() + "Z"
         self.add_url(url)
         self.prices[url].append((timestamp, value))
+
+    def set_availability(self, url: str, available: bool):
+        self.add_url(url)
+        self.availability[url] = available
+
+    def get_availability(self, url: str) -> Optional[bool]:
+        return self.availability.get(url)
 
     def latest_price(self, url: str) -> float:
         history = self.prices.get(url, [])

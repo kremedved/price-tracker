@@ -5,7 +5,7 @@ import asyncio
 import httpx
 from app.notifiers import telegram_notifier, demo_notifier
 from app.db import item_service
-from app.readers import get_item_price_with_retries, ManualCheckRequired
+from app.readers import get_item_status_with_retries, ManualCheckRequired
 
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
@@ -25,7 +25,7 @@ async def main():
                 current_time = datetime.now()
                 print(f"[{current_time}] Checking {item.name} @ {url}...", end="")
                 try:
-                    price = get_item_price_with_retries(url, client=client)
+                    price, available = get_item_status_with_retries(url, client=client)
                 except ManualCheckRequired as exc:
                     print("manual check required")
                     if (item.name, url) not in notified_manual_checks:
@@ -37,10 +37,13 @@ async def main():
                 except Exception:
                     print("error")
                     continue
-                print(f"UAH {price}")
+                if price is not None:
+                    print(f"UAH {price}")
+                else:
+                    print("no price")
                 sleep(2)
                 previous_price = item.latest_price(url)
-                if price != previous_price:
+                if price is not None and price != previous_price:
                     print("Price has changed!")
                     msg = (
                         f"Price has changed for {item.name} "
@@ -48,7 +51,20 @@ async def main():
                         + f"Check it out: {url}"
                     )
                     await notify(msg)
-                item.add_price(url, price)
+                if price is not None:
+                    item.add_price(url, price)
+
+                previous_availability = item.get_availability(url)
+                item.set_availability(url, available)
+                if (
+                    item.notify_out_of_stock
+                    and previous_availability is True
+                    and not available
+                ):
+                    msg = (
+                        f"{item.name} is out of stock at {url}."
+                    )
+                    await notify(msg)
             item_service.update_item(index, item)
 
 

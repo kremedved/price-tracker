@@ -9,7 +9,7 @@ WORKDIR /app
 COPY . .
 
 RUN apk update \
-    && apk add --no-cache cronie firefox-esr \
+    && apk add --no-cache cronie firefox-esr geckodriver \
     && python -m pip install --no-cache-dir beautifulsoup4 requests python-telegram-bot selenium \
     && mkdir -p /app/app/db/data
 

@@ -5,7 +5,7 @@ import asyncio
 import httpx
 from app.notifiers import telegram_notifier, demo_notifier
 from app.db import item_service
-from app.readers import get_item_price_with_retries
+from app.readers import get_item_price_with_retries, ManualCheckRequired
 
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
@@ -17,6 +17,7 @@ async def notify(msg: str):
 async def main():
     items = item_service.get_items()
     with httpx.Client() as client:
+        notified_manual_checks: set[tuple[str, str]] = set()
         for index, item in enumerate(items):
             if not item.urls:
                 continue
@@ -25,6 +26,12 @@ async def main():
                 print(f"[{current_time}] Checking {item.name} @ {url}...", end="")
                 try:
                     price = get_item_price_with_retries(url, client=client)
+                except ManualCheckRequired as exc:
+                    print("manual check required")
+                    if (item.name, url) not in notified_manual_checks:
+                        await notify(str(exc))
+                        notified_manual_checks.add((item.name, url))
+                    continue
                 except KeyboardInterrupt:
                     return
                 except Exception:

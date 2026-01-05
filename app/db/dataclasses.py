@@ -9,6 +9,7 @@ class Item:
     name: str
     urls: List[str] = field(default_factory=list)
     prices: Dict[str, List[Tuple[str, float]]] = field(default_factory=dict)
+    image_url: Optional[str] = None
 
     def __init__(
         self,
@@ -17,8 +18,11 @@ class Item:
         urls: Optional[List[str]] = None,
         prices: Optional[object] = None,
         last_price: Optional[float] = None,
+        image_url: Optional[str] = None,
+        imageUrl: Optional[str] = None,
     ):
         self.name = name
+        self.image_url = image_url or imageUrl
         if urls is None:
             if url:
                 urls = [url]

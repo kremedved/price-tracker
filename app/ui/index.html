@@ -135,6 +135,32 @@
         .actions > *:not(:last-child) {
           margin-left: 0.5rem;
         }
+        .item-info {
+          display: flex;
+          gap: 0.6rem;
+          align-items: flex-start;
+        }
+        .item-image {
+          width: 64px;
+          height: 64px;
+          flex: 0 0 64px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background: rgba(0, 0, 0, 0.05);
+          border-radius: 6px;
+          overflow: hidden;
+        }
+        .item-image img {
+          max-width: 100%;
+          max-height: 100%;
+          object-fit: contain;
+          display: block;
+        }
+        .item-meta {
+          display: flex;
+          flex-direction: column;
+        }
         .price-list {
           display: flex;
           flex-direction: column;
@@ -176,10 +202,17 @@
             :style="item.isEditing ? { 'background-color': 'transparent' } : {}"
         >
             <div class="column is-8" v-if="!item.isEditing">
-                <strong>{{ item.name }}</strong><br>
-                <h6 class="p-0 m-0" :class="{'warning': isTooOld(item.lastFetchDate)}">
-                  Last price fetched: {{ item.lastFetchDate ? utcToLocal(item.lastFetchDate) : '-' }}
-                </h6>
+                <div class="item-info">
+                  <div v-if="item.image_url" class="item-image">
+                    <img :src="imageSrc(item.image_url)" alt="">
+                  </div>
+                  <div class="item-meta">
+                    <strong>{{ item.name }}</strong>
+                    <h6 class="p-0 m-0" :class="{'warning': isTooOld(item.lastFetchDate)}">
+                      Last price fetched: {{ item.lastFetchDate ? utcToLocal(item.lastFetchDate) : '-' }}
+                    </h6>
+                  </div>
+                </div>
             </div>
             <div class="column is-4 align-right actions" v-if="!item.isEditing">
                 <div class="price-list">
@@ -212,6 +245,12 @@
                   type="text"
                   v-model="item.name"
                   placeholder="Display Name"
+                  class="column is-12-mobile"
+                >
+                <input
+                  type="url"
+                  v-model="item.image_url"
+                  placeholder="Image URL (optional)"
                   class="column is-12-mobile"
                 >
                 <textarea
@@ -357,6 +396,13 @@
               return `UAH ${value}`;
             };
 
+            const imageSrc = (url) => {
+              if (!url) {
+                return '';
+              }
+              return `${baseURl}/image?url=${encodeURIComponent(url)}`;
+            };
+
             const displayUrl = (url) => {
               try {
                 return new URL(url).host;
@@ -382,6 +428,7 @@
                 isProcessing.value = true;
                 const fetchedItems = await apiGetItems();
                 items.value = fetchedItems.map(item => {
+                  const imageUrl = item.image_url || item.imageUrl || '';
                   const lastFetchDate = getLatestFetchDate(item);
                   if (lastFetchDate) {
                     const date = new Date(lastFetchDate);
@@ -389,6 +436,7 @@
                   }
                   return {
                     ...item,
+                    image_url: imageUrl,
                     urlsText: normalizeUrls(item).join('\n'),
                     isSaved: true,
                     isEditing: false,
@@ -414,6 +462,7 @@
               searchTerm.value = '';
               items.value.unshift({
                 name: '',
+                image_url: '',
                 urlsText: '',
                 isSaved: false,
                 isEditing: true
@@ -453,13 +502,14 @@
                 alert('Please provide at least one URL.');
                 return;
               }
+              const image_url = item.image_url || '';
               item.isProcessing = true;
               try {
                 if (!item.isSaved) {
-                  await apiAddItem({ name, urls });
+                  await apiAddItem({ name, urls, image_url });
                 }
                 else {
-                  await apiUpdateItem(index, { name, urls });
+                  await apiUpdateItem(index, { name, urls, image_url });
                 }
                 await fetchAllItems();
                 item.isSaved = true;
@@ -488,6 +538,7 @@
               cancelEdit,
               deleteItem,
               displayUrl,
+              imageSrc,
               filteredItems,
               formatPrice,
               isAddingNewItem,

@@ -13,6 +13,15 @@ class SiteNotSupported(Exception):
         super().__init__(f"Site {site} is not supported yet.")
 
 
+class ManualCheckRequired(Exception):
+    def __init__(self, site: str, url: str):
+        super().__init__(
+            f"Manual check may be required for {site}. "
+            f"If no verification appears in your browser, the price extractor needs an update. "
+            f"URL: {url}"
+        )
+
+
 class Modules:
     def __init__(self):
         self.modules = []
@@ -61,6 +70,8 @@ def get_item_price_with_retries(
             price = get_price(url, client)
             break
         except SiteNotSupported:
+            raise
+        except ManualCheckRequired:
             raise
         except Exception as e:
             exception = e

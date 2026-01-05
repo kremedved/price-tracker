@@ -27,13 +27,13 @@ async def main():
             except Exception:
                 print("error")
                 continue
-            print(f"${price}")
+            print(f"UAH {price}")
             sleep(2)
             if price != item.price:
                 print("Price has changed!")
                 msg = (
                     f"Price has changed for {item.name} "
-                    + f"from ${item.price} to ${price}. "
+                    + f"from UAH {item.price} to UAH {price}. "
                     + f"Check it out: {item.url}"
                 )
                 await notify(msg)

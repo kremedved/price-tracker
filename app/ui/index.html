@@ -165,7 +165,7 @@
                 <h6 class="p-0 m-0" :class="{'warning': isTooOld(item.lastFetchDate)}">Last price fetched: {{ utcToLocal(item.lastFetchDate) }}</h6>
             </div>
             <div class="column is-4 align-right actions" v-if="!item.isEditing">
-                ${{ item.prices[item.prices.length - 1][1] }}
+                UAH {{ item.prices[item.prices.length - 1][1] }}
                 <div
                   tabindex="0"
                   @click="modifyItem(index)"

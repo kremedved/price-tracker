@@ -177,6 +177,118 @@ def _price_from_text(text: str) -> Optional[float]:
     return None
 
 
+def _availability_from_text(text: str) -> Optional[bool]:
+    if not text:
+        return None
+    t = ihtml.unescape(text).lower()
+    out_patterns = [
+        r"нема[є]?\s+в\s+наявност",
+        r"нема[є]?\s+в\s+продаж",
+        r"товар\s+відсутн",
+        r"нет\s+в\s+наличии",
+        r"out\s+of\s+stock",
+    ]
+    in_patterns = [
+        r"є\s+в\s+наявност",
+        r"в\s+наявност",
+        r"в\s+продаж",
+        r"in\s+stock",
+    ]
+    for pattern in out_patterns:
+        if re.search(pattern, t, flags=re.IGNORECASE):
+            return False
+    for pattern in in_patterns:
+        if re.search(pattern, t, flags=re.IGNORECASE):
+            return True
+    return None
+
+
+def _availability_from_jsonld(html: str) -> Optional[bool]:
+    scripts = re.findall(
+        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+    for raw in scripts:
+        raw = ihtml.unescape(raw).strip()
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except Exception:
+            continue
+
+        for d in _walk(data):
+            typ = d.get("@type")
+            is_product = (
+                (isinstance(typ, str) and typ.lower() == "product")
+                or (
+                    isinstance(typ, list)
+                    and any(isinstance(t, str) and t.lower() == "product" for t in typ)
+                )
+            )
+            if not is_product:
+                continue
+
+            offers = d.get("offers")
+            if isinstance(offers, list):
+                offers = next((o for o in offers if isinstance(o, dict)), None)
+            if not isinstance(offers, dict):
+                continue
+
+            availability = offers.get("availability")
+            if isinstance(availability, dict):
+                availability = availability.get("@id") or availability.get("url")
+            if not isinstance(availability, str):
+                continue
+            availability = availability.lower()
+            if "outofstock" in availability:
+                return False
+            if "instock" in availability:
+                return True
+
+    return None
+
+
+def _availability_from_html(html: str) -> Optional[bool]:
+    raw = ihtml.unescape(html).lower()
+    out_json = [
+        r'"availability"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"availabilitystatus"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"sell_status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"is_available"\s*:\s*false',
+        r'"isavailable"\s*:\s*false',
+        r'"available"\s*:\s*false',
+        r'"in_stock"\s*:\s*false',
+        r'"instock"\s*:\s*false',
+        r'data-availability\s*=\s*"0"',
+        r'data-available\s*=\s*"false"',
+    ]
+    in_json = [
+        r'"availability"\s*:\s*"(in_stock|available)"',
+        r'"availabilitystatus"\s*:\s*"(in_stock|available)"',
+        r'"is_available"\s*:\s*true',
+        r'"isavailable"\s*:\s*true',
+        r'"available"\s*:\s*true',
+        r'"in_stock"\s*:\s*true',
+        r'"instock"\s*:\s*true',
+        r'data-availability\s*=\s*"1"',
+        r'data-available\s*=\s*"true"',
+    ]
+    for pattern in out_json:
+        if re.search(pattern, raw, flags=re.IGNORECASE):
+            return False
+    for pattern in in_json:
+        if re.search(pattern, raw, flags=re.IGNORECASE):
+            return True
+
+    text = re.sub(r"<[^>]+>", " ", ihtml.unescape(html))
+    text = re.sub(r"\s+", " ", text)
+    return _availability_from_text(text)
+
+
 def _is_bot_challenge(html: str) -> bool:
     h = html.lower()
     return any(
@@ -196,12 +308,12 @@ def _is_bot_challenge(html: str) -> bool:
     )
 
 
-def _price_from_selenium(url: str) -> Tuple[Optional[float], bool]:
+def _status_from_selenium(url: str) -> Tuple[Optional[float], Optional[bool], bool]:
     try:
         from selenium import webdriver
         from selenium.webdriver.firefox.options import Options
     except Exception:
-        return None, False
+        return None, None, False
 
     headless = os.getenv("COMFY_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
     wait_seconds = int(os.getenv("COMFY_SELENIUM_WAIT", "120"))
@@ -226,15 +338,21 @@ def _price_from_selenium(url: str) -> Tuple[Optional[float], bool]:
             price = _price_from_jsonld(html)
             if price is None:
                 price = _price_from_fallback(html)
-            if price is not None:
-                return price, saw_challenge
+            availability = _availability_from_jsonld(html)
+            if availability is None:
+                availability = _availability_from_html(html)
             try:
                 text = driver.execute_script("return document.body && document.body.innerText")
             except Exception:
                 text = None
             text_price = _price_from_text(text or "")
             if text_price is not None:
-                return text_price, saw_challenge
+                price = text_price
+            text_availability = _availability_from_text(text or "")
+            if text_availability is not None:
+                availability = text_availability
+            if price is not None or availability is not None:
+                return price, availability, saw_challenge
             time.sleep(2)
     except Exception:
         pass
@@ -242,7 +360,7 @@ def _price_from_selenium(url: str) -> Tuple[Optional[float], bool]:
         if driver:
             driver.quit()
 
-    return None, saw_challenge
+    return None, None, saw_challenge
 
 
 def get_price(url: str, client: httpx.Client) -> float:
@@ -255,7 +373,7 @@ def get_price(url: str, client: httpx.Client) -> float:
         price = _price_from_fallback(html)
 
     if price is None or _is_bot_challenge(html):
-        selenium_price, saw_challenge = _price_from_selenium(url)
+        selenium_price, _, saw_challenge = _status_from_selenium(url)
         if selenium_price is not None:
             return float(selenium_price)
         from . import ManualCheckRequired
@@ -265,3 +383,30 @@ def get_price(url: str, client: httpx.Client) -> float:
         raise ManualCheckRequired(SITE, url)
 
     return float(price)
+
+
+def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], bool]:
+    r = client.get(url, headers=_HEADERS, follow_redirects=True, timeout=25.0)
+    r.raise_for_status()
+    html = r.text
+
+    availability = _availability_from_jsonld(html)
+    if availability is None:
+        availability = _availability_from_html(html)
+
+    price = _price_from_jsonld(html)
+    if price is None:
+        price = _price_from_fallback(html)
+
+    if price is None or availability is None or _is_bot_challenge(html):
+        selenium_price, selenium_available, saw_challenge = _status_from_selenium(url)
+        if selenium_price is not None:
+            price = selenium_price
+        if selenium_available is not None:
+            availability = selenium_available
+        if _is_bot_challenge(html) or saw_challenge:
+            from . import ManualCheckRequired
+
+            raise ManualCheckRequired(SITE, url)
+
+    return price, availability if availability is not None else True

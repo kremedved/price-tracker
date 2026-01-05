@@ -178,13 +178,20 @@
           text-align: left;
         }
         .price-entry {
-          display: block;
-          text-align: left;
+          display: flex;
+          align-items: baseline;
+          gap: 0.35rem;
           white-space: nowrap;
         }
         .price-entry a {
           display: inline;
           font-size: 0.9rem;
+        }
+        .price-value {
+          display: inline-block;
+          min-width: 8ch;
+          text-align: right;
+          font-variant-numeric: tabular-nums;
         }
         .price-unavailable {
           text-decoration: line-through;
@@ -243,9 +250,11 @@
             <div class="column is-4 align-right actions" v-if="!item.isEditing">
                 <div class="price-list">
                   <div v-for="entry in sortedPrices(item)" :key="entry.url" class="price-entry">
-                    <div :class="{'price-unavailable': entry.available === false}">
-                      {{ formatPrice(entry.price) }}<span v-if="entry.url"> / </span><a v-if="entry.url" :href="entry.url" target="blank_">{{ displayDomain(entry.url) }}</a>
-                    </div>
+                    <span class="price-value" :class="{'price-unavailable': entry.available === false}">
+                      {{ formatPrice(entry.price) }}
+                    </span>
+                    <span v-if="entry.url">/</span>
+                    <a v-if="entry.url" :href="entry.url" target="blank_">{{ displayDomain(entry.url) }}</a>
                   </div>
                 </div>
                 <div

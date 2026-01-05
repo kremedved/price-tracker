@@ -408,7 +408,14 @@
                   timestamp: null,
                   available: availabilityByUrl[url],
                 };
-              }).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+              }).sort((a, b) => {
+                const aAvailability = a.available === false ? 1 : 0;
+                const bAvailability = b.available === false ? 1 : 0;
+                if (aAvailability !== bAvailability) {
+                  return aAvailability - bAvailability;
+                }
+                return (a.price ?? Infinity) - (b.price ?? Infinity);
+              });
             };
 
             const getLatestFetchDate = (item) => {

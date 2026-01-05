@@ -1,8 +1,8 @@
 services:
-  pricewatch:
+  price-tracker:
     build:
       context: .
-    container_name: pricewatch
+    container_name: price-tracker
     env_file:
       - .env
     volumes:

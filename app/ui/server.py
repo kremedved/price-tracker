@@ -83,6 +83,7 @@ def fetch_price_and_add_item(
     name: str,
     urls: list[str],
     image_url: str | None = None,
+    link_url: str | None = None,
     notify_out_of_stock: bool = True,
 ):
     deduped_urls = list(dict.fromkeys(urls))
@@ -90,6 +91,7 @@ def fetch_price_and_add_item(
         name=name,
         urls=deduped_urls,
         image_url=image_url,
+        link_url=link_url,
         notify_out_of_stock=notify_out_of_stock,
     )
     for url in deduped_urls:
@@ -107,6 +109,7 @@ def update_item_and_fetch_price(
     name: str,
     urls: list[str],
     image_url: str | None = None,
+    link_url: str | None = None,
     notify_out_of_stock: bool = True,
 ):
     items = item_service.get_items()
@@ -126,6 +129,7 @@ def update_item_and_fetch_price(
                 item.set_availability(url, available)
     item.name = name
     item.image_url = image_url
+    item.link_url = link_url
     item.notify_out_of_stock = notify_out_of_stock
     item_service.update_item(item_index, item)
 
@@ -191,11 +195,12 @@ class SimpleWebServer(BaseHTTPRequestHandler):
             self.__send_response(400, "Must provide at least one URL")
             return
         image_url = data.get("image_url") or data.get("imageUrl")
+        link_url = data.get("link_url") or data.get("linkUrl")
         notify_out_of_stock = data.get("notify_out_of_stock", True)
         item_index = int(self.path.split("/")[-1])
         try:
             update_item_and_fetch_price(
-                item_index, data["name"], urls, image_url, notify_out_of_stock
+                item_index, data["name"], urls, image_url, link_url, notify_out_of_stock
             )
         except SiteNotSupported as e:
             self.__send_response(400, str(e))
@@ -211,10 +216,11 @@ class SimpleWebServer(BaseHTTPRequestHandler):
             self.__send_response(400, "Must provide at least one URL")
             return
         image_url = data.get("image_url") or data.get("imageUrl")
+        link_url = data.get("link_url") or data.get("linkUrl")
         notify_out_of_stock = data.get("notify_out_of_stock", True)
         try:
             fetch_price_and_add_item(
-                data["name"], urls, image_url, notify_out_of_stock
+                data["name"], urls, image_url, link_url, notify_out_of_stock
             )
         except SiteNotSupported as e:
             self.__send_response(400, str(e))

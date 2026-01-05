@@ -211,11 +211,17 @@
         >
             <div class="column is-8" v-if="!item.isEditing">
                 <div class="item-info">
-                  <div v-if="item.image_url" class="item-image">
+                  <a v-if="item.link_url" class="item-image" :href="item.link_url" target="_blank" rel="noopener">
+                    <img v-if="item.image_url" :src="imageSrc(item.image_url)" alt="">
+                  </a>
+                  <div v-else-if="item.image_url" class="item-image">
                     <img :src="imageSrc(item.image_url)" alt="">
                   </div>
                   <div class="item-meta">
-                    <strong>{{ item.name }}</strong>
+                    <a v-if="item.link_url" :href="item.link_url" target="_blank" rel="noopener">
+                      <strong>{{ item.name }}</strong>
+                    </a>
+                    <strong v-else>{{ item.name }}</strong>
                     <h6 class="p-0 m-0" :class="{'warning': isTooOld(item.lastFetchDate)}">
                       Last price fetched: {{ item.lastFetchDate ? utcToLocal(item.lastFetchDate) : '-' }}
                     </h6>
@@ -264,6 +270,12 @@
                   type="url"
                   v-model="item.image_url"
                   placeholder="Image URL (optional)"
+                  class="column is-12-mobile"
+                >
+                <input
+                  type="url"
+                  v-model="item.link_url"
+                  placeholder="Link URL (optional)"
                   class="column is-12-mobile"
                 >
                 <label class="column is-12-mobile">
@@ -471,6 +483,7 @@
                 const fetchedItems = await apiGetItems();
                 items.value = fetchedItems.map(item => {
                   const imageUrl = item.image_url || item.imageUrl || '';
+                  const linkUrl = item.link_url || item.linkUrl || '';
                   const lastFetchDate = getLatestFetchDate(item);
                   if (lastFetchDate) {
                     const date = new Date(lastFetchDate);
@@ -479,6 +492,7 @@
                   return {
                     ...item,
                     image_url: imageUrl,
+                    link_url: linkUrl,
                     notify_out_of_stock: item.notify_out_of_stock !== false,
                     urlsText: normalizeUrls(item).join('\n'),
                     isSaved: true,
@@ -506,6 +520,7 @@
               items.value.unshift({
                 name: '',
                 image_url: '',
+                link_url: '',
                 notify_out_of_stock: true,
                 urlsText: '',
                 isSaved: false,
@@ -547,14 +562,15 @@
                 return;
               }
               const image_url = item.image_url || '';
+              const link_url = item.link_url || '';
               const notify_out_of_stock = item.notify_out_of_stock !== false;
               item.isProcessing = true;
               try {
                 if (!item.isSaved) {
-                  await apiAddItem({ name, urls, image_url, notify_out_of_stock });
+                  await apiAddItem({ name, urls, image_url, link_url, notify_out_of_stock });
                 }
                 else {
-                  await apiUpdateItem(index, { name, urls, image_url, notify_out_of_stock });
+                  await apiUpdateItem(index, { name, urls, image_url, link_url, notify_out_of_stock });
                 }
                 await fetchAllItems();
                 item.isSaved = true;

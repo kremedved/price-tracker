@@ -10,6 +10,7 @@ class Item:
     urls: List[str] = field(default_factory=list)
     prices: Dict[str, List[Tuple[str, float]]] = field(default_factory=dict)
     image_url: Optional[str] = None
+    link_url: Optional[str] = None
     availability: Dict[str, bool] = field(default_factory=dict)
     notify_out_of_stock: bool = True
 
@@ -22,11 +23,14 @@ class Item:
         last_price: Optional[float] = None,
         image_url: Optional[str] = None,
         imageUrl: Optional[str] = None,
+        link_url: Optional[str] = None,
+        linkUrl: Optional[str] = None,
         availability: Optional[Dict[str, bool]] = None,
         notify_out_of_stock: Optional[bool] = True,
     ):
         self.name = name
         self.image_url = image_url or imageUrl
+        self.link_url = link_url or linkUrl
         if urls is None:
             if url:
                 urls = [url]

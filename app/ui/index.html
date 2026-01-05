@@ -164,25 +164,22 @@
         .price-list {
           display: flex;
           flex-direction: column;
-          align-items: flex-end;
+          align-items: flex-start;
           gap: 0.2rem;
-          text-align: right;
+          text-align: left;
         }
         .price-entry {
-          display: flex;
-          flex-direction: column;
-          align-items: flex-end;
+          display: block;
+          text-align: left;
+          white-space: nowrap;
         }
         .price-entry a {
-          font-size: 0.8rem;
+          display: inline;
+          font-size: 0.9rem;
         }
         .price-unavailable {
           text-decoration: line-through;
           opacity: 0.7;
-        }
-        .availability-label {
-          font-size: 0.75rem;
-          color: #a00;
         }
     </style>
 </head>
@@ -232,12 +229,8 @@
                 <div class="price-list">
                   <div v-for="entry in sortedPrices(item)" :key="entry.url" class="price-entry">
                     <div :class="{'price-unavailable': entry.available === false}">
-                      {{ formatPrice(entry.price) }}
+                      {{ formatPrice(entry.price) }}<span v-if="entry.url"> / </span><a v-if="entry.url" :href="entry.url" target="blank_">{{ displayDomain(entry.url) }}</a>
                     </div>
-                    <div v-if="entry.available === false" class="availability-label">
-                      Out of stock
-                    </div>
-                    <a v-if="entry.url" :href="entry.url" target="blank_">{{ displayUrl(entry.url) }}</a>
                   </div>
                 </div>
                 <div
@@ -445,9 +438,9 @@
 
             const formatPrice = (value) => {
               if (value === null || value === undefined || Number.isNaN(value)) {
-                return 'UAH -';
+                return '-';
               }
-              return `UAH ${value}`;
+              return `${value}`;
             };
 
             const imageSrc = (url) => {
@@ -457,9 +450,13 @@
               return `${baseURl}/image?url=${encodeURIComponent(url)}`;
             };
 
-            const displayUrl = (url) => {
+            const displayDomain = (url) => {
               try {
-                return new URL(url).host;
+                const host = new URL(url).host;
+                if (host.startsWith('www.')) {
+                  return host.slice(4).split('.')[0];
+                }
+                return host.split('.')[0];
               } catch (error) {
                 return url;
               }
@@ -598,7 +595,7 @@
               addItem,
               cancelEdit,
               deleteItem,
-              displayUrl,
+              displayDomain,
               imageSrc,
               filteredItems,
               formatPrice,

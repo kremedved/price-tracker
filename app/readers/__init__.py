@@ -9,7 +9,9 @@ class PriceExtractor(Protocol):
 
 
 class StatusExtractor(Protocol):
-    def __call__(self, url: str, client: httpx.Client) -> Tuple[Optional[float], bool]: ...
+    def __call__(
+        self, url: str, client: httpx.Client
+    ) -> Tuple[Optional[float], Optional[bool]]: ...
 
 
 class SiteNotSupported(Exception):
@@ -73,7 +75,7 @@ def get_price(url: str, client: Optional[httpx.Client] = None) -> float:
 
 def get_status(
     url: str, client: Optional[httpx.Client] = None
-) -> Tuple[Optional[float], bool]:
+) -> Tuple[Optional[float], Optional[bool]]:
     should_create_local_client = client is None
     if should_create_local_client:
         client = httpx.Client()
@@ -111,7 +113,7 @@ def get_item_price_with_retries(
 
 def get_item_status_with_retries(
     url: str, max_retires: int = 10, client: Optional[httpx.Client] = None
-) -> Tuple[Optional[float], bool]:
+) -> Tuple[Optional[float], Optional[bool]]:
     retries = max_retires
     exception = Exception("error")
     while retries > 0:

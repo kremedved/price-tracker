@@ -247,7 +247,7 @@ def get_price(url: str, client: httpx.Client) -> float:
     return float(price)
 
 
-def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], bool]:
+def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optional[bool]]:
     r = client.get(url, headers=_HEADERS, follow_redirects=True, timeout=25.0)
     r.raise_for_status()
     html = r.text
@@ -260,4 +260,4 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], bool]:
     if price is None:
         price = _price_from_fallback(html)
 
-    return price, availability if availability is not None else True
+    return price, availability

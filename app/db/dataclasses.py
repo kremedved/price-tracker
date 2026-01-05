@@ -12,6 +12,7 @@ class Item:
     image_url: Optional[str] = None
     link_url: Optional[str] = None
     availability: Dict[str, bool] = field(default_factory=dict)
+    availability_pending: Dict[str, Optional[bool]] = field(default_factory=dict)
     notify_out_of_stock: bool = True
 
     def __init__(
@@ -26,6 +27,7 @@ class Item:
         link_url: Optional[str] = None,
         linkUrl: Optional[str] = None,
         availability: Optional[Dict[str, bool]] = None,
+        availability_pending: Optional[Dict[str, Optional[bool]]] = None,
         notify_out_of_stock: Optional[bool] = True,
     ):
         self.name = name
@@ -54,6 +56,10 @@ class Item:
         if isinstance(availability, dict):
             availability_by_url = deepcopy(availability)
         self.availability = availability_by_url
+        pending_by_url: Dict[str, Optional[bool]] = {}
+        if isinstance(availability_pending, dict):
+            pending_by_url = deepcopy(availability_pending)
+        self.availability_pending = pending_by_url
         self.notify_out_of_stock = True if notify_out_of_stock is None else notify_out_of_stock
 
         if last_price is not None and self.urls:
@@ -82,12 +88,23 @@ class Item:
         self.add_url(url)
         self.prices[url].append((timestamp, value))
 
-    def set_availability(self, url: str, available: bool):
+    def set_availability(self, url: str, available: Optional[bool]):
+        if available is None:
+            return
         self.add_url(url)
         self.availability[url] = available
 
     def get_availability(self, url: str) -> Optional[bool]:
         return self.availability.get(url)
+
+    def get_availability_pending(self, url: str) -> Optional[bool]:
+        return self.availability_pending.get(url)
+
+    def set_availability_pending(self, url: str, pending: Optional[bool]):
+        if pending is None:
+            self.availability_pending.pop(url, None)
+            return
+        self.availability_pending[url] = pending
 
     def latest_price(self, url: str) -> float:
         history = self.prices.get(url, [])

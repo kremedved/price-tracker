@@ -66,7 +66,7 @@ def _save_cached_image(url: str, content: bytes, content_type: str):
         json.dump({"content_type": content_type}, meta_fp)
 
 
-def _try_fetch_status(url: str) -> tuple[float | None, bool] | None:
+def _try_fetch_status(url: str) -> tuple[float | None, bool | None] | None:
     try:
         return get_item_status_with_retries(url)
     except SiteNotSupported:
@@ -100,7 +100,8 @@ def fetch_price_and_add_item(
             price, available = status
             if price is not None:
                 item.add_price(url, price)
-            item.set_availability(url, available)
+            if available is not None:
+                item.set_availability(url, available)
     item_service.add_item(item)
 
 
@@ -118,6 +119,8 @@ def update_item_and_fetch_price(
     removed_urls = set(item.urls) - set(deduped_urls)
     for url in removed_urls:
         item.prices.pop(url, None)
+        item.availability.pop(url, None)
+        item.availability_pending.pop(url, None)
     item.urls = deduped_urls
     for url in deduped_urls:
         if not item.prices.get(url):
@@ -126,7 +129,8 @@ def update_item_and_fetch_price(
                 price, available = status
                 if price is not None:
                     item.add_price(url, price)
-                item.set_availability(url, available)
+                if available is not None:
+                    item.set_availability(url, available)
     item.name = name
     item.image_url = image_url
     item.link_url = link_url

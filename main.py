@@ -55,16 +55,23 @@ async def main():
                     item.add_price(url, price)
 
                 previous_availability = item.get_availability(url)
-                item.set_availability(url, available)
-                if (
-                    item.notify_out_of_stock
-                    and previous_availability is True
-                    and not available
-                ):
-                    msg = (
-                        f"{item.name} is out of stock at {url}."
-                    )
-                    await notify(msg)
+                if available is not None:
+                    item.set_availability(url, available)
+                    item.set_availability_pending(url, None)
+                    if (
+                        item.notify_out_of_stock
+                        and available is False
+                        and previous_availability is True
+                    ):
+                        msg = f"{item.name} is out of stock at {url}."
+                        await notify(msg)
+                    if (
+                        item.notify_out_of_stock
+                        and available is True
+                        and previous_availability is False
+                    ):
+                        msg = f"{item.name} is back in stock at {url}."
+                        await notify(msg)
             item_service.update_item(index, item)
 
 

@@ -380,13 +380,12 @@
             const utcToLocal = (utcTimestamp) => {
               const date = new Date(utcTimestamp);
               const pad = (num) => num.toString().padStart(2, '0');
-              const year = date.getFullYear();
-              const month = pad(date.getMonth() + 1);
               const day = pad(date.getDate());
+              const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+              const month = months[date.getMonth()];
               const hours = pad(date.getHours());
               const minutes = pad(date.getMinutes());
-              const seconds = pad(date.getSeconds());
-              return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+              return `${day} ${month} - ${hours}:${minutes}`;
             };
 
             const normalizeUrls = (item) => {

@@ -14,6 +14,7 @@ def sample_items():
             "urls": ["http://item1.com"],
             "prices": {"http://item1.com": []},
             "availability": {"http://item1.com": True},
+            "availability_pending": {},
             "image_url": None,
             "link_url": None,
             "notify_out_of_stock": True,

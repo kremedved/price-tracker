@@ -131,12 +131,16 @@
           box-sizing: border-box;
         }
         .actions {
-          display:flex;
-          justify-content:flex-end;
-          align-items:center;
+          display: flex;
+          align-items: flex-start;
+          gap: 0.6rem;
+          text-align: left;
         }
-        .actions > *:not(:last-child) {
-          margin-left: 0.5rem;
+        .action-buttons {
+          display: flex;
+          flex-direction: column;
+          gap: 0.4rem;
+          flex: 0 0 auto;
         }
         .item-info {
           display: flex;
@@ -176,12 +180,19 @@
           align-items: flex-start;
           gap: 0.2rem;
           text-align: left;
+          flex: 1 1 auto;
+          min-width: 0;
+          overflow: hidden;
         }
         .price-entry {
-          display: flex;
+          display: grid;
+          grid-template-columns: 8ch minmax(10ch, 1fr);
+          column-gap: 0.35rem;
           align-items: baseline;
-          gap: 0.35rem;
           white-space: nowrap;
+          overflow: hidden;
+          width: 100%;
+          min-width: 0;
         }
         .price-entry a {
           display: inline;
@@ -189,9 +200,17 @@
         }
         .price-value {
           display: inline-block;
-          min-width: 8ch;
           text-align: right;
           font-variant-numeric: tabular-nums;
+          justify-self: end;
+        }
+        .price-domain {
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          display: block;
+          min-width: 10ch;
+          max-width: 100%;
         }
         .price-unavailable {
           text-decoration: line-through;
@@ -218,14 +237,14 @@
         <div class="loader" v-show="isProcessing"></div>
         <div
             v-for="(item, index) in filteredItems"
-            :key="item.id"
+            :key="item.orderKey ?? index"
             class="columns alternate-row-colors p-1"
-            :class="{'dragging': dragIndex === index, 'draggable-row': item.isSaved && !item.isEditing && !item.isProcessing}"
+            :class="{'dragging': dragIndex === itemIndex(item), 'draggable-row': item.isSaved && !item.isEditing && !item.isProcessing}"
             :style="item.isEditing ? { 'background-color': 'transparent' } : {}"
             :draggable="item.isSaved && !item.isEditing && !item.isProcessing"
-            @dragstart="onDragStart(index, $event)"
-            @dragover="onDragOver(index, $event)"
-            @drop="onDrop(index)"
+            @dragstart="onDragStart(item, $event)"
+            @dragover="onDragOver(item, $event)"
+            @drop="onDrop(item)"
             @dragend="onDragEnd"
         >
             <div class="column is-8" v-if="!item.isEditing">
@@ -247,33 +266,34 @@
                   </div>
                 </div>
             </div>
-            <div class="column is-4 align-right actions" v-if="!item.isEditing">
+            <div class="column is-4 actions" v-if="!item.isEditing">
                 <div class="price-list">
                   <div v-for="entry in sortedPrices(item)" :key="entry.url" class="price-entry">
                     <span class="price-value" :class="{'price-unavailable': entry.available === false}">
                       {{ formatPrice(entry.price) }}
                     </span>
-                    <span v-if="entry.url">/</span>
-                    <a v-if="entry.url" :href="entry.url" target="blank_">{{ displayDomain(entry.url) }}</a>
+                    <a v-if="entry.url" class="price-domain" :href="entry.url" target="blank_">/ {{ displayDomain(entry.url) }}</a>
                   </div>
                 </div>
-                <div
-                  tabindex="0"
-                  @click="modifyItem(index)"
-                  role="button"
-                  class="info"
-                  :disabled="item.isEditing || item.isProcessing"
-                >
-                    <span class="material-symbols-outlined">stylus</span>
-                </div>
-                <div
-                  tabindex="0"
-                  @click="deleteItem(index)"
-                  role="button"
-                  class="danger"
-                  :disabled="item.isEditing || item.isProcessing"
-                >
-                    <span class="material-symbols-outlined">delete</span>
+                <div class="action-buttons">
+                  <div
+                    tabindex="0"
+                    @click="modifyItem(item)"
+                    role="button"
+                    class="info"
+                    :disabled="item.isEditing || item.isProcessing"
+                  >
+                      <span class="material-symbols-outlined">stylus</span>
+                  </div>
+                  <div
+                    tabindex="0"
+                    @click="deleteItem(item)"
+                    role="button"
+                    class="danger"
+                    :disabled="item.isEditing || item.isProcessing"
+                  >
+                      <span class="material-symbols-outlined">delete</span>
+                  </div>
                 </div>
             </div>
             <div v-if="item.isEditing" class="columns column is-12-mobile" stlye="justify-content:space-between">
@@ -306,7 +326,7 @@
                   class="column is-12-mobile"
                 ></textarea>
                 <button
-                  @click="saveItem(index)"
+                  @click="saveItem(item)"
                   class="info"
                   :disabled="item.isProcessing"
                 >
@@ -314,7 +334,7 @@
                   <span v-else>Save</span>
                 </button>
                 <button
-                  @click="cancelEdit(index)"
+                  @click="cancelEdit(item)"
                   class="warning"
                   :disabled="item.isProcessing"
                 >Cancel</button>
@@ -493,11 +513,12 @@
 
             const displayDomain = (url) => {
               try {
-                const host = new URL(url).host;
-                if (host.startsWith('www.')) {
-                  return host.slice(4).split('.')[0];
+                const host = new URL(url).host.replace(/^www\./, '');
+                const parts = host.split('.').filter(Boolean);
+                if (!parts.length) {
+                  return host;
                 }
-                return host.split('.')[0];
+                return parts[0];
               } catch (error) {
                 return url;
               }
@@ -516,6 +537,7 @@
             const searchTerm = ref('');
             const dragIndex = ref(null);
             const isAddingNewItem = computed(() => items.value?.length && !items?.value[0]?.isSaved);
+            const itemIndex = (item) => items.value.indexOf(item);
             async function fetchAllItems() {
               try {
                 isProcessing.value = true;
@@ -543,6 +565,7 @@
                 });
               } catch (error) {
                 alert('Something went wrong when loading items. Check the server log.');
+              } finally {
                 isProcessing.value = false;
               }
             }
@@ -564,14 +587,18 @@
                 notify_out_of_stock: true,
                 urlsText: '',
                 isSaved: false,
-                isEditing: true
+                isEditing: true,
+                orderKey: Date.now()
               });
             };
         
-            const deleteItem = async (index) => {
+            const deleteItem = async (item) => {
               if (confirm('Are you sure?')) {
                 try {
-                  item = items.value[index];
+                  const index = items.value.indexOf(item);
+                  if (index === -1) {
+                    return;
+                  }
                   item.isProcessing = true;
                   await apiDeleteItem(index);
                   items.value.splice(index, 1);
@@ -582,16 +609,19 @@
               }
             };
         
-            const modifyItem = (index) => {
-              items.value[index].isEditing = true;
+            const modifyItem = (item) => {
+              item.isEditing = true;
             };
 
-            const onDragStart = (index, event) => {
-              if (isAddingNewItem.value) {
+            const onDragStart = (item, event) => {
+              if (isAddingNewItem.value || searchTerm.value) {
                 return;
               }
-              const item = items.value[index];
               if (!item?.isSaved || item.isEditing || item.isProcessing) {
+                return;
+              }
+              const index = items.value.indexOf(item);
+              if (index === -1) {
                 return;
               }
               dragIndex.value = index;
@@ -601,8 +631,9 @@
               }
             };
 
-            const onDragOver = (index, event) => {
-              if (dragIndex.value === null || dragIndex.value === index) {
+            const onDragOver = (item, event) => {
+              const index = items.value.indexOf(item);
+              if (index === -1 || dragIndex.value === null || dragIndex.value === index) {
                 return;
               }
               event.preventDefault();
@@ -611,8 +642,9 @@
               }
             };
 
-            const onDrop = async (index) => {
-              if (dragIndex.value === null || dragIndex.value === index) {
+            const onDrop = async (item) => {
+              const index = items.value.indexOf(item);
+              if (index === -1 || dragIndex.value === null || dragIndex.value === index) {
                 dragIndex.value = null;
                 return;
               }
@@ -644,8 +676,11 @@
                 .filter((url) => url.length);
             };
         
-            const saveItem = async (index) => {
-              const item = items.value[index];
+            const saveItem = async (item) => {
+              const index = items.value.indexOf(item);
+              if (index === -1) {
+                return;
+              }
               const name = item.name;
               const urls = parseUrls(item.urlsText || '');
               if (!urls.length) {
@@ -673,11 +708,15 @@
               }
             };
         
-            const cancelEdit = (index) => {
-              if (!items.value[index].isSaved) {
+            const cancelEdit = (item) => {
+              const index = items.value.indexOf(item);
+              if (index === -1) {
+                return;
+              }
+              if (!item.isSaved) {
                 items.value.splice(index, 1);
               } else {
-                items.value[index].isEditing = false;
+                item.isEditing = false;
               }
             };
             const isoToLocalDate = (isoDate) => {
@@ -695,6 +734,7 @@
               formatPrice,
               isAddingNewItem,
               isTooOld,
+              itemIndex,
               items,
               dragIndex,
               onDragEnd,

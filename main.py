@@ -47,8 +47,7 @@ async def main():
                     print("Price has changed!")
                     msg = (
                         f"Price has changed for {item.name} "
-                        + f"at {url} from UAH {previous_price} to UAH {price}. "
-                        + f"Check it out: {url}"
+                        + f"at {url} from UAH {previous_price} to UAH {price}."
                     )
                     await notify(msg)
                 if price is not None:

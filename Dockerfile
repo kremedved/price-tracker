@@ -13,7 +13,7 @@ RUN apk update \
     && python -m pip install --no-cache-dir beautifulsoup4 requests python-telegram-bot selenium \
     && mkdir -p /app/app/db/data
 
-RUN echo "*/15 * * * * . /etc/environment; cd /app && /usr/local/bin/python main.py >> /tmp/pricelog.txt 2>&1" | crontab -
+RUN echo "*/20 * * * * . /etc/environment; cd /app && /usr/local/bin/python main.py >> /tmp/pricelog.txt 2>&1" | crontab -
 
 EXPOSE 8700
 

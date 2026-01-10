@@ -99,70 +99,91 @@ def _price_from_jsonld(html: str) -> Optional[float]:
     return None
 
 
-def _price_from_fallback(html: str) -> Optional[float]:
+def _price_from_dom(html: str) -> Optional[float]:
+    h = ihtml.unescape(html).replace("\u00a0", " ")
+    match = re.search(
+        r'class=["\']price-value["\'][^>]*>\s*([\d\s\.,]+)\s*<', h, flags=re.IGNORECASE
+    )
+    if match:
+        return _uah_to_float(match.group(1))
+    return None
+
+
+def _price_from_fallback(html: str, min_weight: int = 0) -> Optional[float]:
     """
     Fallback: look for common "price" occurrences with ₴.
     Take the last price-like match (often current price comes after old).
     """
     h = ihtml.unescape(html).replace("\u00a0", " ")
+    candidates: list[tuple[float, int]] = []
+
+    def add_candidate(value: Optional[float], weight: int):
+        if value is None or value <= 0:
+            return
+        candidates.append((value, weight))
 
     # Meta tags often include clean numeric prices
     meta_patterns = [
         r'property=["\']product:price:amount["\'][^>]*content=["\']([\d\.,\s]+)["\']',
         r'property=["\']og:price:amount["\'][^>]*content=["\']([\d\.,\s]+)["\']',
         r'itemprop=["\']price["\'][^>]*content=["\']([\d\.,\s]+)["\']',
+        r'itemprop=["\']price["\'][^>]*value=["\']([\d\.,\s]+)["\']',
+        r'itemprop=["\']price["\'][^>]*>\s*([\d\.,\s]+)\s*<',
     ]
     for pattern in meta_patterns:
-        m = re.search(pattern, h, flags=re.IGNORECASE)
-        if m:
-            n = _uah_to_float(m.group(1))
-            if n is not None:
-                return n
+        for m in re.finditer(pattern, h, flags=re.IGNORECASE):
+            add_candidate(_uah_to_float(m.group(1)), 5)
 
-    # Look for data attributes with numeric prices
+    # Look for data attributes with numeric prices (avoid generic data-price)
     data_attr_patterns = [
-        r'data-price=["\']([\d\.,\s]+)["\']',
         r'data-current-price=["\']([\d\.,\s]+)["\']',
+        r'data-product-price(?:-main)?=["\']([\d\.,\s]+)["\']',
         r'data-price-value=["\']([\d\.,\s]+)["\']',
     ]
     for pattern in data_attr_patterns:
-        m = re.search(pattern, h, flags=re.IGNORECASE)
-        if m:
-            n = _uah_to_float(m.group(1))
-            if n is not None:
-                return n
+        for m in re.finditer(pattern, h, flags=re.IGNORECASE):
+            add_candidate(_uah_to_float(m.group(1)), 4)
 
     # JSON snippets that include UAH currency markers
     for m in re.finditer(r'"priceCurrency"\s*:\s*"UAH"', h, flags=re.IGNORECASE):
         snippet = h[max(0, m.start() - 250) : m.end() + 250]
         price_match = re.search(r'"price"\s*:\s*"?([\d\.,\s]+)"?', snippet)
         if price_match:
-            n = _uah_to_float(price_match.group(1))
-            if n is not None:
-                return n
+            add_candidate(_uah_to_float(price_match.group(1)), 3)
 
     # Generic JSON price fields named price_uah / priceUAH
-    price_key = re.search(r'"price(?:_uah|UAH)"\s*:\s*"?([\d\.,\s]+)"?', h)
-    if price_key:
-        n = _uah_to_float(price_key.group(1))
-        if n is not None:
-            return n
+    for m in re.finditer(r'"price(?:_uah|UAH)"\s*:\s*"?([\d\.,\s]+)"?', h):
+        add_candidate(_uah_to_float(m.group(1)), 3)
 
     # Most direct: "... 6 599 ₴ ..." or "... 6 599 грн ..."
     matches = re.findall(r"(\d[\d\s]{0,20})\s*(?:₴|грн\.?|uah)", h, flags=re.IGNORECASE)
-    if matches:
-        n = _uah_to_float(matches[-1])
-        if n is not None:
-            return n
+    for match in matches:
+        add_candidate(_uah_to_float(match), 2)
 
     # Sometimes price stored as "price": "6599" in JS
-    m = re.search(r'"price"\s*:\s*"?([\d\.,\s]+)"?', h, flags=re.IGNORECASE)
-    if m:
-        n = _uah_to_float(m.group(1))
-        if n is not None:
-            return n
+    for m in re.finditer(r'"price"\s*:\s*"?([\d\.,\s]+)"?', h, flags=re.IGNORECASE):
+        add_candidate(_uah_to_float(m.group(1)), 1)
 
-    return None
+    if not candidates:
+        return None
+
+    buckets: dict[int, dict[str, float]] = {}
+    for value, weight in candidates:
+        key = int(round(value))
+        bucket = buckets.setdefault(key, {"value": value, "max_weight": 0.0, "count": 0.0})
+        bucket["count"] += 1
+        if weight > bucket["max_weight"]:
+            bucket["max_weight"] = float(weight)
+            bucket["value"] = value
+
+    best = sorted(
+        buckets.values(),
+        key=lambda item: (item["max_weight"], item["count"], item["value"]),
+        reverse=True,
+    )[0]
+    if best["max_weight"] < min_weight:
+        return None
+    return float(best["value"])
 
 
 def _price_from_text(text: str) -> Optional[float]:
@@ -185,6 +206,7 @@ def _availability_from_text(text: str) -> Optional[bool]:
         r"нема[є]?\s+в\s+наявност",
         r"нема[є]?\s+в\s+продаж",
         r"товар\s+відсутн",
+        r"цього\s+товару\s+наразі\s+немає\s+в\s+наявност",
         r"нет\s+в\s+наличии",
         r"out\s+of\s+stock",
     ]
@@ -289,6 +311,14 @@ def _availability_from_html(html: str) -> Optional[bool]:
     return _availability_from_text(text)
 
 
+def _availability_from_dom(html: str) -> Optional[bool]:
+    h = ihtml.unescape(html).replace("\u00a0", " ")
+    match = re.search(r'class=["\']gen-stock-text[^"\']*["\'][^>]*>(.*?)<', h)
+    if not match:
+        return None
+    return _availability_from_text(match.group(1))
+
+
 def _is_bot_challenge(html: str) -> bool:
     h = html.lower()
     return any(
@@ -368,7 +398,9 @@ def get_price(url: str, client: httpx.Client) -> float:
     r.raise_for_status()
     html = r.text
 
-    price = _price_from_jsonld(html)
+    price = _price_from_dom(html)
+    if price is None:
+        price = _price_from_jsonld(html)
     if price is None:
         price = _price_from_fallback(html)
 
@@ -390,13 +422,18 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
     r.raise_for_status()
     html = r.text
 
-    availability = _availability_from_jsonld(html)
+    availability = _availability_from_dom(html)
+    if availability is None:
+        availability = _availability_from_jsonld(html)
     if availability is None:
         availability = _availability_from_html(html)
 
-    price = _price_from_jsonld(html)
+    price = _price_from_dom(html)
     if price is None:
-        price = _price_from_fallback(html)
+        price = _price_from_jsonld(html)
+    if price is None:
+        min_weight = 4 if availability is False else 0
+        price = _price_from_fallback(html, min_weight=min_weight)
 
     if price is None or availability is None or _is_bot_challenge(html):
         selenium_price, selenium_available, saw_challenge = _status_from_selenium(url)

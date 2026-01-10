@@ -235,30 +235,43 @@ def _availability_from_html(html: str) -> Optional[bool]:
         r'data-availability\s*=\s*"1"',
         r'data-available\s*=\s*"true"',
     ]
-    for pattern in out_json:
-        if re.search(pattern, raw, flags=re.IGNORECASE):
-            return False
-    for pattern in in_json:
-        if re.search(pattern, raw, flags=re.IGNORECASE):
-            return True
+    out_found = any(re.search(pattern, raw, flags=re.IGNORECASE) for pattern in out_json)
+    in_found = any(re.search(pattern, raw, flags=re.IGNORECASE) for pattern in in_json)
+    if out_found and not in_found:
+        return False
+    if in_found and not out_found:
+        return True
+    if out_found and in_found:
+        return None
 
     text = _strip_tags_to_text(html).lower()
+    text = text[:12000]
     out_patterns = [
         r"нет\s+в\s+наличии",
         r"товар\s+недоступен\s+в\s+данном\s+регионе",
         r"out\s+of\s+stock",
     ]
-    in_patterns = [
-        r"готов\s+к\s+отправке",
-        r"в\s+наличии",
-        r"in\s+stock",
-    ]
-    for pattern in out_patterns:
-        if re.search(pattern, text, flags=re.IGNORECASE):
-            return False
-    for pattern in in_patterns:
-        if re.search(pattern, text, flags=re.IGNORECASE):
-            return True
+    out_found = any(re.search(pattern, text, flags=re.IGNORECASE) for pattern in out_patterns)
+
+    in_found = False
+    if re.search(r"готов\s+к\s+отправке", text, flags=re.IGNORECASE):
+        in_found = True
+    if not in_found:
+        for match in re.finditer(r"в\s+наличии", text, flags=re.IGNORECASE):
+            prefix = text[max(0, match.start() - 12): match.start()]
+            if re.search(r"нет", prefix, flags=re.IGNORECASE):
+                continue
+            in_found = True
+            break
+    if not in_found and re.search(r"in\s+stock", text, flags=re.IGNORECASE):
+        in_found = True
+
+    if out_found and not in_found:
+        return False
+    if in_found and not out_found:
+        return True
+    if out_found and in_found:
+        return None
 
     return None
 
@@ -273,6 +286,8 @@ def get_price(url: str, client: httpx.Client) -> float:
         price = _price_from_jsonld(html)
     if price is None:
         price = _price_from_fallback(html)
+    if price is not None and price <= 0:
+        price = None
     if price is None:
         raise ValueError("Could not extract price from epicentrk.ua page (layout may have changed).")
 
@@ -293,5 +308,7 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
         price = _price_from_jsonld(html)
     if price is None:
         price = _price_from_fallback(html)
+    if price is not None and price <= 0:
+        price = None
 
     return price, availability

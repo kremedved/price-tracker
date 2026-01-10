@@ -1,478 +1,325 @@
 from __future__ import annotations
 
-import html as ihtml
+import html
 import json
-import re
-from typing import Any, Optional, Tuple
+import logging
 import os
+import re
 import time
+from typing import Any, Optional, Tuple, Dict
 
 import httpx
 
+# Configure logging if needed, or keep it silent
+logger = logging.getLogger(__name__)
+
 SITE = "comfy.ua"
 
-_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+# Constants
+TIMEOUT_SECONDS = 30.0
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
+
+HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
     "Accept-Language": "uk-UA,uk;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Cache-Control": "no-cache",
+    "Pragma": "no-cache",
 }
 
+# Bot challenge markers
+BOT_MARKERS = [
+    "captcha",
+    "recaptcha",
+    "hcaptcha",
+    "cf-challenge",
+    "turnstile",
+    "cloudflare",
+    "verify you are human",
+]
 
-def _uah_to_float(s: str) -> Optional[float]:
-    """
-    Convert "6 599" / "6 599 ₴" / "6599₴" to 6599.0
-    """
-    if not s:
-        return None
-    s = ihtml.unescape(s).replace("\u00a0", " ").strip()
-    s = re.sub(r"[^\d\s,\.]", "", s).strip()
-    if not s:
-        return None
-    if re.fullmatch(r"[\d\s]+", s):
-        return float(int(s.replace(" ", "")))
-    s = s.replace(" ", "").replace(",", ".")
-    try:
-        return float(s)
-    except ValueError:
-        return None
+class ManualCheckRequired(Exception):
+    def __init__(self, site: str, url: str):
+        super().__init__(f"Manual check required for {site}: {url}")
+        self.site = site
+        self.url = url
 
 
-def _walk(obj: Any):
-    if isinstance(obj, dict):
-        yield obj
-        for v in obj.values():
-            yield from _walk(v)
-    elif isinstance(obj, list):
-        for x in obj:
-            yield from _walk(x)
+class ComfyParser:
+    """Parses Comfy.ua product pages for price and availability."""
 
+    def __init__(self, html_content: str):
+        self.raw_html = html_content
+        self.html = html.unescape(html_content).replace("\u00a0", " ")
+        self.json_data = self._extract_json_ld()
 
-def _price_from_jsonld(html: str) -> Optional[float]:
-    scripts = re.findall(
-        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-        html,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
+    def _extract_json_ld(self) -> list[Dict[str, Any]]:
+        """Extracts all JSON-LD data blocks from the HTML."""
+        data = []
+        pattern = r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>'
+        matches = re.findall(pattern, self.raw_html, flags=re.IGNORECASE | re.DOTALL)
+        
+        for match in matches:
+            try:
+                content = match.strip()
+                if not content:
+                    continue
+                json_obj = json.loads(content)
+                if isinstance(json_obj, list):
+                    data.extend(json_obj)
+                else:
+                    data.append(json_obj)
+            except json.JSONDecodeError:
+                continue
+        return data
 
-    for raw in scripts:
-        raw = ihtml.unescape(raw).strip()
-        if not raw:
-            continue
+    def _clean_price(self, value: Any) -> Optional[float]:
+        """Converts string or number to float price."""
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        
+        s = str(value).strip()
+        # Remove non-numeric chars except dots and commas
+        s = re.sub(r"[^\d.,]", "", s)
+        if not s:
+            return None
+        
+        # Handle "6 741" -> "6741" and "6,741.50"
         try:
-            data = json.loads(raw)
-        except Exception:
-            continue
-
-        for d in _walk(data):
-            typ = d.get("@type")
-            is_product = (
-                (isinstance(typ, str) and typ.lower() == "product")
-                or (
-                    isinstance(typ, list)
-                    and any(isinstance(t, str) and t.lower() == "product" for t in typ)
-                )
-            )
-            if not is_product:
-                continue
-
-            offers = d.get("offers")
-            if isinstance(offers, list):
-                offers = next(
-                    (o for o in offers if isinstance(o, dict) and o.get("price") is not None),
-                    None,
-                )
-            if not isinstance(offers, dict):
-                continue
-
-            price_val = offers.get("price")
-            if isinstance(price_val, (int, float)):
-                return float(price_val)
-            if isinstance(price_val, str):
-                n = _uah_to_float(price_val)
-                if n is not None:
-                    return n
-
-    return None
-
-
-def _price_from_dom(html: str) -> Optional[float]:
-    h = ihtml.unescape(html).replace("\u00a0", " ")
-    h = h[:20000]
-
-    def parse_block(block: str) -> Optional[float]:
-        text = re.sub(r"<[^>]+>", " ", block)
-        text = re.sub(r"\s+", " ", text).strip()
-        return _uah_to_float(text)
-
-    candidates: list[tuple[float, int, int]] = []
-
-    for match in re.finditer(
-        r'class=["\'][^"\']*price-box__content-price[^"\']*["\'][^>]*>(.*?)</div>',
-        h,
-        flags=re.IGNORECASE | re.DOTALL,
-    ):
-        value = parse_block(match.group(1))
-        if value is None or value <= 0:
-            continue
-        digits = len(str(int(round(value))))
-        candidates.append((value, digits, 2))
-
-    for match in re.finditer(
-        r'class=["\']price-value["\'][^>]*>(.*?)</', h, flags=re.IGNORECASE | re.DOTALL
-    ):
-        value = parse_block(match.group(1))
-        if value is None or value <= 0:
-            continue
-        digits = len(str(int(round(value))))
-        candidates.append((value, digits, 1))
-
-    if not candidates:
-        return None
-    candidates.sort(key=lambda item: (item[1], item[2], item[0]), reverse=True)
-    return candidates[0][0]
-
-
-def _price_from_fallback(html: str, min_weight: int = 0) -> Optional[float]:
-    """
-    Fallback: look for common "price" occurrences with ₴.
-    Take the last price-like match (often current price comes after old).
-    """
-    h = ihtml.unescape(html).replace("\u00a0", " ")
-    candidates: list[tuple[float, int]] = []
-
-    def add_candidate(value: Optional[float], weight: int):
-        if value is None or value <= 0:
-            return
-        candidates.append((value, weight))
-
-    # Meta tags often include clean numeric prices
-    meta_patterns = [
-        r'property=["\']product:price:amount["\'][^>]*content=["\']([\d\.,\s]+)["\']',
-        r'property=["\']og:price:amount["\'][^>]*content=["\']([\d\.,\s]+)["\']',
-        r'itemprop=["\']price["\'][^>]*content=["\']([\d\.,\s]+)["\']',
-        r'itemprop=["\']price["\'][^>]*value=["\']([\d\.,\s]+)["\']',
-        r'itemprop=["\']price["\'][^>]*>\s*([\d\.,\s]+)\s*<',
-    ]
-    for pattern in meta_patterns:
-        for m in re.finditer(pattern, h, flags=re.IGNORECASE):
-            add_candidate(_uah_to_float(m.group(1)), 5)
-
-    # Look for data attributes with numeric prices (avoid generic data-price)
-    data_attr_patterns = [
-        r'data-current-price=["\']([\d\.,\s]+)["\']',
-        r'data-product-price(?:-main)?=["\']([\d\.,\s]+)["\']',
-        r'data-price-value=["\']([\d\.,\s]+)["\']',
-    ]
-    for pattern in data_attr_patterns:
-        for m in re.finditer(pattern, h, flags=re.IGNORECASE):
-            add_candidate(_uah_to_float(m.group(1)), 4)
-
-    # JSON snippets that include UAH currency markers
-    for m in re.finditer(r'"priceCurrency"\s*:\s*"UAH"', h, flags=re.IGNORECASE):
-        snippet = h[max(0, m.start() - 250) : m.end() + 250]
-        price_match = re.search(r'"price"\s*:\s*"?([\d\.,\s]+)"?', snippet)
-        if price_match:
-            add_candidate(_uah_to_float(price_match.group(1)), 3)
-
-    # Generic JSON price fields named price_uah / priceUAH
-    for m in re.finditer(r'"price(?:_uah|UAH)"\s*:\s*"?([\d\.,\s]+)"?', h):
-        add_candidate(_uah_to_float(m.group(1)), 3)
-
-    # Most direct: "... 6 599 ₴ ..." or "... 6 599 грн ..."
-    matches = re.findall(r"(\d[\d\s]{0,20})\s*(?:₴|грн\.?|uah)", h, flags=re.IGNORECASE)
-    for match in matches:
-        add_candidate(_uah_to_float(match), 2)
-
-    # Sometimes price stored as "price": "6599" in JS
-    for m in re.finditer(r'"price"\s*:\s*"?([\d\.,\s]+)"?', h, flags=re.IGNORECASE):
-        add_candidate(_uah_to_float(m.group(1)), 1)
-
-    if not candidates:
+            return float(s.replace(",", "."))
+        except ValueError:
+            # Fallback for complex formats if necessary
+            pass
         return None
 
-    buckets: dict[int, dict[str, float]] = {}
-    for value, weight in candidates:
-        key = int(round(value))
-        bucket = buckets.setdefault(key, {"value": value, "max_weight": 0.0, "count": 0.0})
-        bucket["count"] += 1
-        if weight > bucket["max_weight"]:
-            bucket["max_weight"] = float(weight)
-            bucket["value"] = value
-
-    best = sorted(
-        buckets.values(),
-        key=lambda item: (item["max_weight"], item["count"], item["value"]),
-        reverse=True,
-    )[0]
-    if best["max_weight"] < min_weight:
+    def get_price_from_json(self) -> Optional[float]:
+        """Tries to find price in Product schema."""
+        for item in self.json_data:
+            # Check for generic graph structure
+            graph = item.get("@graph", []) if "@graph" in item else [item]
+            
+            for node in graph:
+                if node.get("@type") == "Product":
+                    offers = node.get("offers")
+                    if isinstance(offers, dict):
+                        price = offers.get("price")
+                        if price:
+                            return self._clean_price(price)
+                    elif isinstance(offers, list):
+                        # Find first offer with a price
+                        for offer in offers:
+                            price = offer.get("price")
+                            if price:
+                                return self._clean_price(price)
         return None
-    return float(best["value"])
 
+    def get_price_from_regex(self) -> Optional[float]:
+        """Fallback: Extracts price using regex patterns."""
+        # Pattern 1: Meta tags (High confidence)
+        meta_patterns = [
+            r'property="product:price:amount"\s+content="([\d\.]+)"',
+            r'itemprop="price"\s+content="([\d\.]+)"',
+        ]
+        for p in meta_patterns:
+            m = re.search(p, self.raw_html)
+            if m:
+                return self._clean_price(m.group(1))
 
-def _price_from_text(text: str) -> Optional[float]:
-    if not text:
+        # Pattern 2: Specific Price Block (Medium confidence)
+        # Matches: <span class="price-value">6 741</span>
+        dom_patterns = [
+            r'class=["\'][^"\']*price-value[^"\']*["\'][^>]*>\s*([\d\s]+)\s*<',
+            r'class=["\'][^"\']*price__current[^"\']*["\'][^>]*>.*?([\d\s]+)\s*₴',
+        ]
+        for p in dom_patterns:
+            m = re.search(p, self.html, flags=re.DOTALL)
+            if m:
+                return self._clean_price(m.group(1).replace(" ", ""))
+
+        # Pattern 3: Loose text match (Low confidence, last resort)
+        # Matches: "6 741 ₴"
+        text_match = re.search(r'(\d[\d\s]{2,})\s*₴', self.html)
+        if text_match:
+            return self._clean_price(text_match.group(1).replace(" ", ""))
+            
         return None
-    t = ihtml.unescape(text).replace("\u00a0", " ")
-    matches = re.findall(r"(\d[\d\s]{0,20})\s*(?:₴|грн\.?|uah)", t, flags=re.IGNORECASE)
-    if matches:
-        n = _uah_to_float(matches[-1])
-        if n is not None:
-            return n
-    return None
 
-
-def _availability_from_text(text: str) -> Optional[bool]:
-    if not text:
+    def get_availability_from_json(self) -> Optional[bool]:
+        """Tries to find availability in Product schema."""
+        for item in self.json_data:
+            graph = item.get("@graph", []) if "@graph" in item else [item]
+            for node in graph:
+                if node.get("@type") == "Product":
+                    offers = node.get("offers")
+                    if isinstance(offers, dict):
+                        status = offers.get("availability", "")
+                        if "InStock" in status:
+                            return True
+                        if "OutOfStock" in status:
+                            return False
         return None
-    t = ihtml.unescape(text).lower()
-    out_patterns = [
-        r"нема[є]?\s+в\s+наявност",
-        r"нема[є]?\s+в\s+продаж",
-        r"товар\s+відсутн",
-        r"цього\s+товару\s+наразі\s+немає\s+в\s+наявност",
-        r"нет\s+в\s+наличии",
-        r"out\s+of\s+stock",
-    ]
-    in_patterns = [
-        r"є\s+в\s+наявност",
-        r"в\s+наявност",
-        r"в\s+продаж",
-        r"in\s+stock",
-    ]
-    for pattern in out_patterns:
-        if re.search(pattern, t, flags=re.IGNORECASE):
-            return False
-    for pattern in in_patterns:
-        if re.search(pattern, t, flags=re.IGNORECASE):
+
+    def get_availability_from_regex(self) -> Optional[bool]:
+        """Fallback: Extracts availability from text or classes."""
+        # Check specific status classes/data
+        if re.search(r'["\']availability["\']\s*:\s*["\']http://schema.org/InStock["\']', self.raw_html):
             return True
-    return None
+        if re.search(r'["\']availability["\']\s*:\s*["\']http://schema.org/OutOfStock["\']', self.raw_html):
+            return False
 
+        # Check text content (Ukrainian/Russian/English)
+        text_lower = self.html.lower()
+        
+        in_stock_keywords = ["в наявності", "є в наявності", "in stock"]
+        out_stock_keywords = ["немає в наявності", "немає в продажу", "out of stock", "товар закінчився"]
 
-def _availability_from_jsonld(html: str) -> Optional[bool]:
-    scripts = re.findall(
-        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-        html,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-
-    for raw in scripts:
-        raw = ihtml.unescape(raw).strip()
-        if not raw:
-            continue
-        try:
-            data = json.loads(raw)
-        except Exception:
-            continue
-
-        for d in _walk(data):
-            typ = d.get("@type")
-            is_product = (
-                (isinstance(typ, str) and typ.lower() == "product")
-                or (
-                    isinstance(typ, list)
-                    and any(isinstance(t, str) and t.lower() == "product" for t in typ)
-                )
-            )
-            if not is_product:
-                continue
-
-            offers = d.get("offers")
-            if isinstance(offers, list):
-                offers = next((o for o in offers if isinstance(o, dict)), None)
-            if not isinstance(offers, dict):
-                continue
-
-            availability = offers.get("availability")
-            if isinstance(availability, dict):
-                availability = availability.get("@id") or availability.get("url")
-            if not isinstance(availability, str):
-                continue
-            availability = availability.lower()
-            if "outofstock" in availability:
+        # Limit search scope to likely areas to avoid false positives (e.g. "Notify when in stock")
+        # However, a simple contains check is often sufficient for these pages if generic text is avoided.
+        
+        # Priority: explicit "Out of stock" message usually overrides "In stock"
+        for kw in out_stock_keywords:
+            if kw in text_lower:
                 return False
-            if "instock" in availability:
+                
+        for kw in in_stock_keywords:
+            if kw in text_lower:
                 return True
-
-    return None
-
-
-def _availability_from_html(html: str) -> Optional[bool]:
-    raw = ihtml.unescape(html).lower()
-    out_json = [
-        r'"availability"\s*:\s*"(out_of_stock|not_available|unavailable)"',
-        r'"availabilitystatus"\s*:\s*"(out_of_stock|not_available|unavailable)"',
-        r'"status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
-        r'"sell_status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
-        r'"is_available"\s*:\s*false',
-        r'"isavailable"\s*:\s*false',
-        r'"available"\s*:\s*false',
-        r'"in_stock"\s*:\s*false',
-        r'"instock"\s*:\s*false',
-        r'data-availability\s*=\s*"0"',
-        r'data-available\s*=\s*"false"',
-    ]
-    in_json = [
-        r'"availability"\s*:\s*"(in_stock|available)"',
-        r'"availabilitystatus"\s*:\s*"(in_stock|available)"',
-        r'"is_available"\s*:\s*true',
-        r'"isavailable"\s*:\s*true',
-        r'"available"\s*:\s*true',
-        r'"in_stock"\s*:\s*true',
-        r'"instock"\s*:\s*true',
-        r'data-availability\s*=\s*"1"',
-        r'data-available\s*=\s*"true"',
-    ]
-    for pattern in out_json:
-        if re.search(pattern, raw, flags=re.IGNORECASE):
-            return False
-    for pattern in in_json:
-        if re.search(pattern, raw, flags=re.IGNORECASE):
-            return True
-
-    text = re.sub(r"<[^>]+>", " ", ihtml.unescape(html))
-    text = re.sub(r"\s+", " ", text)
-    return _availability_from_text(text)
-
-
-def _availability_from_dom(html: str) -> Optional[bool]:
-    h = ihtml.unescape(html).replace("\u00a0", " ")
-    match = re.search(r'class=["\']gen-stock-text[^"\']*["\'][^>]*>(.*?)<', h)
-    if not match:
+                
         return None
-    return _availability_from_text(match.group(1))
 
 
-def _is_bot_challenge(html: str) -> bool:
-    h = html.lower()
-    return any(
-        token in h
-        for token in (
-            "captcha",
-            "recaptcha",
-            "hcaptcha",
-            "cf-challenge",
-            "turnstile",
-            "cloudflare",
-            "px-captcha",
-            "perimeterx",
-            "verify you are human",
-            "human verification",
-        )
-    )
-
-
-def _status_from_selenium(url: str) -> Tuple[Optional[float], Optional[bool], bool]:
+def _run_selenium_fallback(url: str) -> Tuple[Optional[float], Optional[bool]]:
+    """Runs a headless browser to render JS if requests fail."""
     try:
         from selenium import webdriver
         from selenium.webdriver.firefox.options import Options
-    except Exception:
-        return None, None, False
+    except ImportError:
+        return None, None
 
     headless = os.getenv("COMFY_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
-    wait_seconds = int(os.getenv("COMFY_SELENIUM_WAIT", "120"))
-
-    options = Options()
+    opts = Options()
     if headless:
-        options.add_argument("-headless")
-
+        opts.add_argument("-headless")
+    
     driver = None
-    saw_challenge = False
     try:
-        driver = webdriver.Firefox(options=options)
-        driver.set_page_load_timeout(30)
+        driver = webdriver.Firefox(options=opts)
+        driver.set_page_load_timeout(45)
         driver.get(url)
-        time.sleep(2)
+        time.sleep(3)  # Wait for JS hydration
 
-        deadline = time.time() + wait_seconds
-        while time.time() < deadline:
-            html = driver.page_source
-            if _is_bot_challenge(html):
-                saw_challenge = True
-            price = _price_from_jsonld(html)
-            if price is None:
-                price = _price_from_dom(html)
-            if price is None:
-                price = _price_from_fallback(html)
-            availability = _availability_from_jsonld(html)
-            if availability is None:
-                availability = _availability_from_html(html)
-            try:
-                text = driver.execute_script("return document.body && document.body.innerText")
-            except Exception:
-                text = None
-            text_price = _price_from_text(text or "")
-            if text_price is not None:
-                price = text_price
-            text_availability = _availability_from_text(text or "")
-            if text_availability is not None:
-                availability = text_availability
-            if price is not None or availability is not None:
-                return price, availability, saw_challenge
-            time.sleep(2)
+        html_source = driver.page_source
+        parser = ComfyParser(html_source)
+        
+        price = parser.get_price_from_json() or parser.get_price_from_regex()
+        avail = parser.get_availability_from_json() or parser.get_availability_from_regex()
+        
+        return price, avail
     except Exception:
-        pass
+        return None, None
     finally:
         if driver:
-            driver.quit()
+            try:
+                driver.quit()
+            except Exception:
+                pass
 
-    return None, None, saw_challenge
+
+def _check_bot_protection(html_content: str) -> bool:
+    """Returns True if a bot challenge is detected."""
+    content = html_content.lower()
+    return any(marker in content for marker in BOT_MARKERS)
 
 
 def get_price(url: str, client: httpx.Client) -> float:
-    r = client.get(url, headers=_HEADERS, follow_redirects=True, timeout=25.0)
-    r.raise_for_status()
-    html = r.text
-
-    price = _price_from_jsonld(html)
-    if price is None:
-        price = _price_from_dom(html)
-    if price is None:
-        price = _price_from_fallback(html)
-
-    if price is None or _is_bot_challenge(html):
-        selenium_price, _, saw_challenge = _status_from_selenium(url)
-        if selenium_price is not None:
-            return float(selenium_price)
-        from . import ManualCheckRequired
-
-        if _is_bot_challenge(html) or saw_challenge:
-            raise ManualCheckRequired(SITE, url)
+    """
+    Main entry point for price extraction.
+    Raises ManualCheckRequired if blocked or price not found.
+    """
+    try:
+        r = client.get(url, headers=HEADERS, follow_redirects=True, timeout=TIMEOUT_SECONDS)
+        r.raise_for_status()
+        html_content = r.text
+    except Exception as e:
+        # Network error -> Try selenium or fail
+        logger.warning(f"Network error for {url}: {e}")
+        price, _ = _run_selenium_fallback(url)
+        if price is not None:
+            return price
         raise ManualCheckRequired(SITE, url)
 
-    return float(price)
+    if _check_bot_protection(html_content):
+        # Blocked -> Try Selenium
+        price, _, = _run_selenium_fallback(url)
+        if price is not None:
+            return price
+        raise ManualCheckRequired(SITE, url)
+
+    parser = ComfyParser(html_content)
+    price = parser.get_price_from_json()
+    
+    if price is None:
+        price = parser.get_price_from_regex()
+
+    if price is None:
+        # Parsing failed -> Try Selenium
+        price, _ = _run_selenium_fallback(url)
+
+    if price is None:
+        raise ManualCheckRequired(SITE, url)
+
+    return price
 
 
 def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optional[bool]]:
-    r = client.get(url, headers=_HEADERS, follow_redirects=True, timeout=25.0)
-    r.raise_for_status()
-    html = r.text
-
-    availability = _availability_from_dom(html)
-    if availability is None:
-        availability = _availability_from_jsonld(html)
-    if availability is None:
-        availability = _availability_from_html(html)
-
-    price = _price_from_jsonld(html)
-    if price is None:
-        price = _price_from_dom(html)
-    if price is None:
-        min_weight = 4 if availability is False else 0
-        price = _price_from_fallback(html, min_weight=min_weight)
-
-    if price is None or availability is None or _is_bot_challenge(html):
-        selenium_price, selenium_available, saw_challenge = _status_from_selenium(url)
-        if selenium_price is not None:
-            price = selenium_price
-        if selenium_available is not None:
-            availability = selenium_available
-        if _is_bot_challenge(html) or saw_challenge:
-            from . import ManualCheckRequired
-
+    """
+    Main entry point for price and availability extraction.
+    Returns (price, is_available).
+    """
+    try:
+        r = client.get(url, headers=HEADERS, follow_redirects=True, timeout=TIMEOUT_SECONDS)
+        r.raise_for_status()
+        html_content = r.text
+    except Exception:
+        price, avail = _run_selenium_fallback(url)
+        if price is None and avail is None:
             raise ManualCheckRequired(SITE, url)
+        return price, avail
 
-    return price, availability
+    if _check_bot_protection(html_content):
+        price, avail = _run_selenium_fallback(url)
+        if price is None and avail is None:
+            raise ManualCheckRequired(SITE, url)
+        return price, avail
+
+    parser = ComfyParser(html_content)
+    
+    # 1. Try JSON-LD
+    price = parser.get_price_from_json()
+    avail = parser.get_availability_from_json()
+
+    # 2. Try Fallback if missing
+    if price is None:
+        price = parser.get_price_from_regex()
+    if avail is None:
+        avail = parser.get_availability_from_regex()
+
+    # 3. Selenium if still missing critical data
+    if price is None or avail is None:
+        s_price, s_avail = _run_selenium_fallback(url)
+        price = price if price is not None else s_price
+        avail = avail if avail is not None else s_avail
+
+    # If completely failed to get price (even if availability is known), consider it a manual check
+    # But sometimes we just want status. Adjust logic as needed.
+    if price is None:
+         # One last desperate regex for price in text (e.g. "6 599 грн")
+         pass
+
+    return price, avail

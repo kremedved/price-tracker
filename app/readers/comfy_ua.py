@@ -101,12 +101,36 @@ def _price_from_jsonld(html: str) -> Optional[float]:
 
 def _price_from_dom(html: str) -> Optional[float]:
     h = ihtml.unescape(html).replace("\u00a0", " ")
-    match = re.search(
-        r'class=["\']price-value["\'][^>]*>\s*([\d\s\.,]+)\s*<', h, flags=re.IGNORECASE
+
+    def parse_block(block: str) -> Optional[float]:
+        text = re.sub(r"<[^>]+>", " ", block)
+        text = re.sub(r"\s+", " ", text).strip()
+        return _uah_to_float(text)
+
+    block_match = re.search(
+        r'class=["\'][^"\']*price-box__content-price[^"\']*["\'][^>]*>(.*?)</div>',
+        h,
+        flags=re.IGNORECASE | re.DOTALL,
     )
-    if match:
-        return _uah_to_float(match.group(1))
-    return None
+    if block_match:
+        value = parse_block(block_match.group(1))
+        if value is not None and value > 0:
+            return value
+
+    candidates: list[tuple[float, int]] = []
+    for match in re.finditer(
+        r'class=["\']price-value["\'][^>]*>(.*?)</', h, flags=re.IGNORECASE | re.DOTALL
+    ):
+        value = parse_block(match.group(1))
+        if value is None or value <= 0:
+            continue
+        digits = len(str(int(round(value))))
+        candidates.append((value, digits))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[1], item[0]), reverse=True)
+    return candidates[0][0]
 
 
 def _price_from_fallback(html: str, min_weight: int = 0) -> Optional[float]:
@@ -365,7 +389,9 @@ def _status_from_selenium(url: str) -> Tuple[Optional[float], Optional[bool], bo
             html = driver.page_source
             if _is_bot_challenge(html):
                 saw_challenge = True
-            price = _price_from_jsonld(html)
+            price = _price_from_dom(html)
+            if price is None:
+                price = _price_from_jsonld(html)
             if price is None:
                 price = _price_from_fallback(html)
             availability = _availability_from_jsonld(html)

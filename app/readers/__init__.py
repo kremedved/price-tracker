@@ -2,6 +2,7 @@ from pathlib import Path
 import importlib
 import os
 import time
+import atexit
 from typing import Protocol, Optional, Tuple
 import httpx
 
@@ -110,12 +111,29 @@ class _SeleniumClient:
             pass
 
 
+_selenium_client_instance: Optional[_SeleniumClient] = None
+
+
+def _get_selenium_client() -> _SeleniumClient:
+    global _selenium_client_instance
+    if _selenium_client_instance is None:
+        _selenium_client_instance = _SeleniumClient()
+    return _selenium_client_instance
+
+
+def _close_selenium_client():
+    global _selenium_client_instance
+    if _selenium_client_instance is not None:
+        _selenium_client_instance.close()
+        _selenium_client_instance = None
+
+
+atexit.register(_close_selenium_client)
+
+
 def _run_with_selenium(extractor, url: str):
-    client = _SeleniumClient()
-    try:
-        return extractor(url, client)
-    finally:
-        client.close()
+    client = _get_selenium_client()
+    return extractor(url, client)
 
 
 class Modules:

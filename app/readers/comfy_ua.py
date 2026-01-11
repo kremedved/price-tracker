@@ -42,6 +42,13 @@ BOT_MARKERS = [
     "verify you are human",
 ]
 
+
+def _use_local_selenium() -> bool:
+    flag = os.getenv("GLOBAL_SELENIUM_FALLBACK", "").lower()
+    if flag in ("1", "true", "yes", "on"):
+        return False
+    return not bool(os.getenv("GLOBAL_SELENIUM_PROFILE"))
+
 class ManualCheckRequired(Exception):
     def __init__(self, site: str, url: str):
         super().__init__(f"Manual check required for {site}: {url}")
@@ -196,6 +203,8 @@ class ComfyParser:
 
 def _run_selenium_fallback(url: str) -> Tuple[Optional[float], Optional[bool]]:
     """Runs a headless browser to render JS if requests fail."""
+    if not _use_local_selenium():
+        return None, None
     try:
         from selenium import webdriver
         from selenium.webdriver.firefox.options import Options
@@ -321,5 +330,8 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
     if price is None:
          # One last desperate regex for price in text (e.g. "6 599 грн")
          pass
+
+    if not _use_local_selenium() and (price is None or avail is None):
+        return None, None
 
     return price, avail

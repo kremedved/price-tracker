@@ -317,6 +317,13 @@ def _availability_from_dom(html: str) -> Optional[bool]:
     return None
 
 
+def _use_local_selenium() -> bool:
+    flag = os.getenv("GLOBAL_SELENIUM_FALLBACK", "").lower()
+    if flag in ("1", "true", "yes", "on"):
+        return False
+    return not bool(os.getenv("GLOBAL_SELENIUM_PROFILE"))
+
+
 def _is_bot_challenge(html: str) -> bool:
     h = html.lower()
     return any(
@@ -422,9 +429,10 @@ def get_price(url: str, client: httpx.Client) -> float:
         price = _price_from_fallback(html)
 
     if price is None or _is_bot_challenge(html):
-        selenium_price, _, saw_challenge = _status_from_selenium(url)
-        if selenium_price is not None:
-            return float(selenium_price)
+        if _use_local_selenium():
+            selenium_price, _, saw_challenge = _status_from_selenium(url)
+            if selenium_price is not None:
+                return float(selenium_price)
         from . import ManualCheckRequired
 
         raise ManualCheckRequired(SITE, url)
@@ -452,15 +460,17 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
         price = _price_from_fallback(html, min_weight=min_weight)
 
     if price is None or availability is None or _is_bot_challenge(html):
-        selenium_price, selenium_available, saw_challenge = _status_from_selenium(url)
-        if selenium_price is not None:
-            price = selenium_price
-        if selenium_available is not None:
-            availability = selenium_available
-        
-        # If we still fail on bot challenge
-        if (price is None and _is_bot_challenge(html)) or saw_challenge:
-            from . import ManualCheckRequired
-            raise ManualCheckRequired(SITE, url)
+        if _use_local_selenium():
+            selenium_price, selenium_available, saw_challenge = _status_from_selenium(url)
+            if selenium_price is not None:
+                price = selenium_price
+            if selenium_available is not None:
+                availability = selenium_available
+            # If we still fail on bot challenge
+            if (price is None and _is_bot_challenge(html)) or saw_challenge:
+                from . import ManualCheckRequired
+                raise ManualCheckRequired(SITE, url)
+        else:
+            return None, None
 
     return price, availability

@@ -1,5 +1,7 @@
 from pathlib import Path
 import importlib
+import os
+import time
 from typing import Protocol, Optional, Tuple
 import httpx
 
@@ -26,6 +28,94 @@ class ManualCheckRequired(Exception):
             f"If no verification appears in your browser, the price extractor needs an update. "
             f"URL: {url}"
         )
+
+
+def _selenium_fallback_enabled() -> bool:
+    flag = os.getenv("GLOBAL_SELENIUM_FALLBACK", "").lower()
+    if flag in ("1", "true", "yes", "on"):
+        return True
+    return bool(os.getenv("GLOBAL_SELENIUM_PROFILE"))
+
+
+def _selenium_profile_path() -> Optional[str]:
+    return os.getenv("GLOBAL_SELENIUM_PROFILE")
+
+
+def _is_generic_bot_challenge(html: str) -> bool:
+    h = html.lower()
+    return any(
+        token in h
+        for token in (
+            "cf-challenge",
+            "just a moment",
+            "cloudflare",
+            "__cf_chl",
+            "captcha",
+            "hcaptcha",
+            "recaptcha",
+            "verify you are human",
+            "human verification",
+            "attention required",
+        )
+    )
+
+
+class _SeleniumResponse:
+    def __init__(self, text: str):
+        self.text = text
+        self.status_code = 200
+        self.headers: dict[str, str] = {}
+
+    def raise_for_status(self):
+        return None
+
+
+class _SeleniumClient:
+    def __init__(self):
+        from selenium import webdriver
+        from selenium.webdriver.firefox.options import Options
+        from selenium.webdriver.firefox.firefox_profile import FirefoxProfile
+
+        profile_path = _selenium_profile_path()
+        headless = os.getenv("GLOBAL_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
+        self.wait_seconds = int(os.getenv("GLOBAL_SELENIUM_WAIT", "30"))
+
+        options = Options()
+        if headless:
+            options.add_argument("-headless")
+
+        if profile_path:
+            self.driver = webdriver.Firefox(
+                options=options,
+                firefox_profile=FirefoxProfile(profile_path),
+            )
+        else:
+            self.driver = webdriver.Firefox(options=options)
+        self.driver.set_page_load_timeout(30)
+
+    def get(self, url: str, *_, **__):
+        self.driver.get(url)
+        time.sleep(2)
+        deadline = time.time() + self.wait_seconds
+        html = self.driver.page_source
+        while time.time() < deadline and _is_generic_bot_challenge(html):
+            time.sleep(2)
+            html = self.driver.page_source
+        return _SeleniumResponse(html)
+
+    def close(self):
+        try:
+            self.driver.quit()
+        except Exception:
+            pass
+
+
+def _run_with_selenium(extractor, url: str):
+    client = _SeleniumClient()
+    try:
+        return extractor(url, client)
+    finally:
+        client.close()
 
 
 class Modules:
@@ -67,7 +157,13 @@ def get_price(url: str, client: Optional[httpx.Client] = None) -> float:
         client = httpx.Client()
     kind = url.split("/")[2]
     extract_price = get_price_extractor(kind)
-    price = extract_price(url, client)
+    try:
+        price = extract_price(url, client)
+    except Exception:
+        if _selenium_fallback_enabled():
+            price = _run_with_selenium(extract_price, url)
+        else:
+            raise
     if should_create_local_client:
         client.close()  # type: ignore
     return price
@@ -82,7 +178,15 @@ def get_status(
     kind = url.split("/")[2]
     extract_status = get_status_extractor(kind)
     if extract_status is not None:
-        result = extract_status(url, client)
+        try:
+            result = extract_status(url, client)
+        except Exception:
+            if _selenium_fallback_enabled():
+                result = _run_with_selenium(extract_status, url)
+            else:
+                raise
+        if _selenium_fallback_enabled() and result == (None, None):
+            result = _run_with_selenium(extract_status, url)
     else:
         result = (get_price(url, client), True)
     if should_create_local_client:

@@ -202,7 +202,7 @@ def _run_selenium_fallback(url: str) -> Tuple[Optional[float], Optional[bool]]:
     except ImportError:
         return None, None
 
-    headless = os.getenv("COMFY_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
+    headless = os.getenv("GLOBAL_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
     opts = Options()
     if headless:
         opts.add_argument("-headless")

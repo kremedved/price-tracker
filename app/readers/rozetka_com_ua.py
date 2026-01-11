@@ -345,8 +345,8 @@ def _status_from_selenium(url: str) -> Tuple[Optional[float], Optional[bool], bo
     except Exception:
         return None, None, False
 
-    headless = os.getenv("ROZETKA_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
-    wait_seconds = int(os.getenv("ROZETKA_SELENIUM_WAIT", "120"))
+    headless = os.getenv("GLOBAL_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
+    wait_seconds = int(os.getenv("GLOBAL_SELENIUM_WAIT", "120"))
 
     options = Options()
     if headless:

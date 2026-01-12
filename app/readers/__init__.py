@@ -112,7 +112,8 @@ class _SeleniumClient:
             profile = FirefoxProfile(profile_path)
             if lightweight:
                 _apply_lightweight_prefs(profile, options)
-            self.driver = webdriver.Firefox(options=options, firefox_profile=profile)
+            options.profile = profile
+            self.driver = webdriver.Firefox(options=options)
         else:
             if lightweight:
                 _apply_lightweight_prefs(None, options)

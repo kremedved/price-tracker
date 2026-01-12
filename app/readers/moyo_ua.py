@@ -178,9 +178,13 @@ def _availability_from_jsonld(html: str) -> Optional[bool]:
 
 def _availability_from_html(html: str) -> Optional[bool]:
     raw = ihtml.unescape(html).lower()
+
+    if "передзамовлення" in raw or "попереднє замовлення" in raw or re.search(r"\bpre[-\s]?order\b", raw):
+        return False
+
     out_json = [
-        r'"availability"\s*:\s*"(out_of_stock|not_available|unavailable)"',
-        r'"availabilitystatus"\s*:\s*"(out_of_stock|not_available|unavailable)"',
+        r'"availability"\s*:\s*"(out_of_stock|not_available|unavailable|preorder)"',
+        r'"availabilitystatus"\s*:\s*"(out_of_stock|not_available|unavailable|preorder)"',
         r'"status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
         r'"sell_status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
         r'"is_available"\s*:\s*false',
@@ -212,12 +216,14 @@ def _availability_from_html(html: str) -> Optional[bool]:
     text = _strip_tags_to_text(html).lower()
     out_patterns = [
         r"товар\s+закінчився",
+        r"товар\s+закончился",
         r"нема[є]?\s+в\s+наявност",
         r"нет\s+в\s+наличии",
         r"out\s+of\s+stock",
     ]
     in_patterns = [
         r"закінчується",
+        r"заканчивается",
         r"є\s+в\s+наявност",
         r"в\s+наявност",
         r"in\s+stock",

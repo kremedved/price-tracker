@@ -178,6 +178,10 @@ def _availability_from_jsonld(html: str) -> Optional[bool]:
 
 def _availability_from_html(html: str) -> Optional[bool]:
     raw = ihtml.unescape(html).lower()
+
+    if "повідомити про наявність" in raw:
+        return False
+
     out_json = [
         r'"availability"\s*:\s*"(out_of_stock|not_available|unavailable)"',
         r'"availabilitystatus"\s*:\s*"(out_of_stock|not_available|unavailable)"',

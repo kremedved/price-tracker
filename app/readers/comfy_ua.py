@@ -151,7 +151,7 @@ class ComfyParser:
 
         # Pattern 3: Loose text match (Low confidence, last resort)
         # Matches: "6 741 ₴"
-        text_match = re.search(r'(\d[\d\s]{2,})\s*₴', self.html)
+        text_match = re.search(r'(\d[\d\s\u00A0]{2,})\s*(?:₴|грн\.?)', self.html, flags=re.IGNORECASE)
         if text_match:
             return self._clean_price(text_match.group(1).replace(" ", ""))
             
@@ -184,7 +184,7 @@ class ComfyParser:
         text_lower = self.html.lower()
         
         in_stock_keywords = ["в наявності", "є в наявності", "in stock"]
-        out_stock_keywords = ["немає в наявності", "немає в продажу", "out of stock", "товар закінчився"]
+        out_stock_keywords = ["немає в наявності", "немає в продажу", "out of stock", "товар закінчився", "товар закончился"]
 
         # Limit search scope to likely areas to avoid false positives (e.g. "Notify when in stock")
         # However, a simple contains check is often sufficient for these pages if generic text is avoided.
@@ -308,28 +308,40 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
         return price, avail
 
     parser = ComfyParser(html_content)
-    
+
     # 1. Try JSON-LD
     price = parser.get_price_from_json()
     avail = parser.get_availability_from_json()
 
-    # 2. Try Fallback if missing
+    # 2. Regex fallback
     if price is None:
         price = parser.get_price_from_regex()
     if avail is None:
         avail = parser.get_availability_from_regex()
 
-    # 3. Selenium if still missing critical data
+    # 2.5 Detect "wrong HTML" (soft block / stub) BEFORE selenium
+    if price is None and avail is None:
+        is_productish = ("Код:" in html_content) or ("Конструктор" in html_content)
+        if not is_productish:
+            s_price, s_avail = _run_selenium_fallback(url)
+            price = s_price
+            avail = s_avail
+
+    # 3. Selenium if still missing something critical
     if price is None or avail is None:
         s_price, s_avail = _run_selenium_fallback(url)
-        price = price if price is not None else s_price
-        avail = avail if avail is not None else s_avail
+        if price is None:
+            price = s_price
+        if avail is None:
+            avail = s_avail
 
-    # If completely failed to get price (even if availability is known), consider it a manual check
-    # But sometimes we just want status. Adjust logic as needed.
+    # last-chance price extraction
     if price is None:
-         # One last desperate regex for price in text (e.g. "6 599 грн")
-         pass
+        price = parser.get_price_from_text_last_chance()
+
+    # if still no price AND availability is also unknown -> manual
+    if price is None and avail is None:
+        raise ManualCheckRequired(SITE, url)
 
     if not _use_local_selenium() and (price is None or avail is None):
         return None, None

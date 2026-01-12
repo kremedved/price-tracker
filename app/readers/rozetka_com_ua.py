@@ -111,7 +111,7 @@ def _price_from_dom(html: str) -> Optional[float]:
     h = ihtml.unescape(html).replace("\u00a0", " ")
     
     # Limit search scope for performance
-    h_snippet = h[:50000]
+    h_snippet = h if len(h) <= 120000 else (h[:60000] + " " + h[-60000:])
 
     def parse_block(block: str) -> Optional[float]:
         text = re.sub(r"<[^>]+>", " ", block)
@@ -447,10 +447,19 @@ def get_price(url: str, client: httpx.Client) -> float:
 def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optional[bool]]:
     try:
         r = client.get(url, headers=_HEADERS, follow_redirects=True, timeout=25.0)
-        r.raise_for_status()
         html = r.text
-    except Exception:
-        html = ""
+    except Exception as e:
+        from . import ManualCheckRequired
+        raise ManualCheckRequired(SITE, f"{url} (fetch failed: {e})")
+
+    if r.status_code in (403, 429):
+        from . import ManualCheckRequired
+        raise ManualCheckRequired(SITE, f"{url} (blocked: HTTP {r.status_code})")
+
+    # optional: if they returned a “challenge/robot” page
+    if _is_bot_challenge(html):
+        from . import ManualCheckRequired
+        raise ManualCheckRequired(SITE, url)
 
     availability = _availability_from_jsonld(html)
     if availability is None:

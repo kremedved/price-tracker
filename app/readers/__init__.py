@@ -83,6 +83,19 @@ def _is_generic_bot_challenge(html: str) -> bool:
     )
 
 
+def _page_looks_ready(html: str) -> bool:
+    h = html.lower()
+    return any(
+        token in h
+        for token in (
+            "application/ld+json",
+            "schema.org",
+            'itemprop="price"',
+            "data-testid=\"product-main-price\"",
+        )
+    )
+
+
 class _SeleniumResponse:
     def __init__(self, text: str):
         self.text = text
@@ -102,6 +115,8 @@ class _SeleniumClient:
         profile_path = _selenium_profile_path()
         headless = os.getenv("GLOBAL_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
         self.wait_seconds = int(os.getenv("GLOBAL_SELENIUM_WAIT", "30"))
+        self.content_wait_seconds = int(os.getenv("GLOBAL_SELENIUM_CONTENT_WAIT", "6"))
+        self.page_load_timeout = int(os.getenv("GLOBAL_SELENIUM_PAGELOAD_TIMEOUT", "30"))
         lightweight = _selenium_lightweight_enabled()
 
         options = Options()
@@ -118,16 +133,26 @@ class _SeleniumClient:
             if lightweight:
                 _apply_lightweight_prefs(None, options)
             self.driver = webdriver.Firefox(options=options)
-        self.driver.set_page_load_timeout(30)
+        self.driver.set_page_load_timeout(self.page_load_timeout)
 
     def get(self, url: str, *_, **__):
         self.driver.get(url)
         time.sleep(2)
         deadline = time.time() + self.wait_seconds
+        content_deadline = time.time() + self.content_wait_seconds
         html = self.driver.page_source
-        while time.time() < deadline and _is_generic_bot_challenge(html):
-            time.sleep(2)
-            html = self.driver.page_source
+        while time.time() < deadline:
+            if _is_generic_bot_challenge(html):
+                time.sleep(2)
+                html = self.driver.page_source
+                continue
+            if _page_looks_ready(html):
+                break
+            if time.time() < content_deadline:
+                time.sleep(1)
+                html = self.driver.page_source
+                continue
+            break
         return _SeleniumResponse(html)
 
     def close(self):

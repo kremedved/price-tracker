@@ -9,22 +9,24 @@ def fake_items():
         {
             "name": "Item1",
             "urls": ["http://example.com"],
-            "prices": {"http://example.com": [("2021-10-15T13:00:12", 15.0)]},
+            "prices": {"http://example.com": 15.0},
             "availability": {"http://example.com": True},
             "availability_pending": {},
             "image_url": None,
             "link_url": None,
             "notify_out_of_stock": True,
+            "last_fetch": "2021-10-15T13:00:12Z",
         },
         {
             "name": "Item2",
             "urls": ["http://example.org"],
-            "prices": {"http://example.org": [("2021-10-15T13:00:12", 12.0)]},
+            "prices": {"http://example.org": 12.0},
             "availability": {"http://example.org": True},
             "availability_pending": {},
             "image_url": None,
             "link_url": None,
             "notify_out_of_stock": True,
+            "last_fetch": "2021-10-15T13:00:12Z",
         },
     ]
 

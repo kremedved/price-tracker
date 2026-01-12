@@ -23,6 +23,7 @@ async def main():
                 continue
             for url in item.urls:
                 current_time = datetime.now()
+                fetch_timestamp = current_time.replace(microsecond=0).isoformat() + "Z"
                 print(f"[{current_time}] Checking {item.name} @ {url}...", end="")
                 try:
                     price, available = get_item_status_with_retries(url, client=client)
@@ -43,7 +44,7 @@ async def main():
                     print("no price")
                 sleep(2)
                 previous_price = item.latest_price(url)
-                if price is not None and price != previous_price:
+                if price is not None and previous_price is not None and price != previous_price:
                     print("Price has changed!")
                     msg = (
                         f"Price has changed for {item.name} "
@@ -51,7 +52,7 @@ async def main():
                     )
                     await notify(msg)
                 if price is not None:
-                    item.add_price(url, price)
+                    item.add_price(url, price, fetch_timestamp)
 
                 previous_availability = item.get_availability(url)
                 if available is not None:

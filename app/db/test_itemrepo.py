@@ -12,12 +12,13 @@ def sample_items():
         {
             "name": "Item1",
             "urls": ["http://item1.com"],
-            "prices": {"http://item1.com": []},
+            "prices": {"http://item1.com": 10.0},
             "availability": {"http://item1.com": True},
             "availability_pending": {},
             "image_url": None,
             "link_url": None,
             "notify_out_of_stock": True,
+            "last_fetch": "2021-10-15T13:00:19Z",
         }
     ]
 
@@ -67,29 +68,28 @@ def test_create_dir_if_not_exists():
         m.assert_called_once_with("data")
 
 
-def test_can_get_price_history():
+def test_can_get_latest_price():
     url = "http://example.com"
     prices = {
         url: [("2021-10-15T13:00:12", 10.0), ("2021-10-15T14:00:12", 15.0)]
     }
     availability = {url: True}
     item = Item(name="item1", urls=[url], prices=prices, availability=availability)
-    assert item.prices == prices
+    assert item.prices == {url: 15.0}
+    assert item.last_fetch == "2021-10-15T14:00:12"
 
 
-def test_setting_price_adds_it_to_history():
+def test_setting_price_updates_last_price_and_fetch_time():
     url = "http://example.com"
     item = Item(name="item1", urls=[url])
     with patch("app.db.dataclasses.datetime") as mock_datetime:
-        assert item.prices[url] == []
+        assert item.prices[url] is None
         mock_datetime.now.return_value = datetime(2021, 10, 15, 13, 0, 19)
         item.price = 10.0
         mock_datetime.now.return_value = datetime(2021, 10, 15, 15, 0, 19)
         item.price = 8.99
-        assert item.prices[url] == [
-            ("2021-10-15T13:00:19Z", 10.0),
-            ("2021-10-15T15:00:19Z", 8.99),
-        ]
+        assert item.prices[url] == 8.99
+        assert item.last_fetch == "2021-10-15T15:00:19Z"
 
 
 def test_can_get_current_price_for_item():

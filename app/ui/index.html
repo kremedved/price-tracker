@@ -453,10 +453,11 @@
               const availabilityByUrl = normalizeAvailability(item);
               const urls = normalizeUrls(item);
               const allUrls = Array.from(new Set([...urls, ...Object.keys(pricesByUrl)]));
+              const fallbackTimestamp = item.last_fetch || item.lastFetch || null;
               return allUrls.map((url) => {
-                const history = pricesByUrl[url] || [];
-                if (history.length) {
-                  const lastEntry = history[history.length - 1];
+                const raw = pricesByUrl[url];
+                if (Array.isArray(raw) && raw.length) {
+                  const lastEntry = raw[raw.length - 1];
                   return {
                     url,
                     price: lastEntry[1],
@@ -464,10 +465,26 @@
                     available: availabilityByUrl[url],
                   };
                 }
+                if (raw && typeof raw === 'object' && raw.price !== undefined) {
+                  return {
+                    url,
+                    price: raw.price,
+                    timestamp: raw.timestamp || fallbackTimestamp,
+                    available: availabilityByUrl[url],
+                  };
+                }
+                if (typeof raw === 'number') {
+                  return {
+                    url,
+                    price: raw,
+                    timestamp: fallbackTimestamp,
+                    available: availabilityByUrl[url],
+                  };
+                }
                 return {
                   url,
                   price: null,
-                  timestamp: null,
+                  timestamp: fallbackTimestamp,
                   available: availabilityByUrl[url],
                 };
               }).sort((a, b) => {
@@ -481,6 +498,12 @@
             };
 
             const getLatestFetchDate = (item) => {
+              if (item.last_fetch) {
+                return item.last_fetch;
+              }
+              if (item.lastFetch) {
+                return item.lastFetch;
+              }
               const entries = sortedPrices(item);
               let latest = null;
               entries.forEach((entry) => {

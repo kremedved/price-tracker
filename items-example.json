@@ -3,9 +3,8 @@
         "name": "HomeDepot screwdriver set",
         "urls": ["https://www.homedepot.com/p/Husky-Screwdriver-Set-15-Piece-246340150/204663546"],
         "prices": {
-            "https://www.homedepot.com/p/Husky-Screwdriver-Set-15-Piece-246340150/204663546": [
-                ["2023-12-25T10:00:00Z", 9999]
-            ]
-        }
+            "https://www.homedepot.com/p/Husky-Screwdriver-Set-15-Piece-246340150/204663546": 9999
+        },
+        "last_fetch": "2023-12-25T10:00:00Z"
     }
 ]

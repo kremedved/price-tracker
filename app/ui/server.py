@@ -123,7 +123,7 @@ def update_item_and_fetch_price(
         item.availability_pending.pop(url, None)
     item.urls = deduped_urls
     for url in deduped_urls:
-        if not item.prices.get(url):
+        if item.prices.get(url) is None:
             status = _try_fetch_status(url)
             if status is not None:
                 price, available = status

@@ -6,10 +6,17 @@ from .dataclasses import Item
 def is_data_old_format(data: list[dict]) -> bool:
     if not data:
         return False
-    sample = data[0]
-    if "urls" not in sample:
-        return True
-    return isinstance(sample.get("prices"), list)
+    for item in data:
+        if "urls" not in item:
+            return True
+        prices = item.get("prices")
+        if isinstance(prices, list):
+            return True
+        if isinstance(prices, dict) and any(isinstance(value, list) for value in prices.values()):
+            return True
+        if "last_fetch" not in item:
+            return True
+    return False
 
 
 def update_data_to_new_format(data: list[dict]) -> list[dict]:

@@ -187,6 +187,34 @@ def _run_with_selenium(extractor, url: str):
     return extractor(url, client)
 
 
+def _log_warning(message: str):
+    print(message)
+
+
+def _get_price_with_source(
+    url: str, client: httpx.Client
+) -> tuple[Optional[float], str]:
+    kind = url.split("/")[2]
+    extract_price = get_price_extractor(kind)
+    used_source = "http"
+    try:
+        price = extract_price(url, client)
+    except Exception as exc:
+        if _selenium_fallback_enabled():
+            used_source = "selenium"
+            try:
+                price = _run_with_selenium(extract_price, url)
+            except Exception as selenium_exc:
+                _log_warning(
+                    f"[WARN] {kind} price fetch failed via selenium: {selenium_exc} ({url})"
+                )
+                raise
+        else:
+            _log_warning(f"[WARN] {kind} price fetch failed via http: {exc} ({url})")
+            raise
+    return price, used_source
+
+
 class Modules:
     def __init__(self):
         self.modules = []
@@ -224,15 +252,10 @@ def get_price(url: str, client: Optional[httpx.Client] = None) -> float:
     should_create_local_client = client is None
     if should_create_local_client:
         client = httpx.Client()
-    kind = url.split("/")[2]
-    extract_price = get_price_extractor(kind)
-    try:
-        price = extract_price(url, client)
-    except Exception:
-        if _selenium_fallback_enabled():
-            price = _run_with_selenium(extract_price, url)
-        else:
-            raise
+    price, source = _get_price_with_source(url, client)
+    if price is None:
+        kind = url.split("/")[2]
+        _log_warning(f"[WARN] {kind} price missing via {source} ({url})")
     if should_create_local_client:
         client.close()  # type: ignore
     return price
@@ -246,20 +269,34 @@ def get_status(
         client = httpx.Client()
     kind = url.split("/")[2]
     extract_status = get_status_extractor(kind)
+    used_source = "http"
     if extract_status is not None:
         try:
             result = extract_status(url, client)
         except Exception:
             if _selenium_fallback_enabled():
+                used_source = "selenium"
                 result = _run_with_selenium(extract_status, url)
             else:
                 raise
         if _selenium_fallback_enabled() and result == (None, None):
+            used_source = "selenium"
             result = _run_with_selenium(extract_status, url)
     else:
-        result = (get_price(url, client), True)
+        price, used_source = _get_price_with_source(url, client)
+        result = (price, True)
     if should_create_local_client:
         client.close()  # type: ignore
+    price, available = result
+    if price is None or available is None:
+        missing = []
+        if price is None:
+            missing.append("price")
+        if available is None:
+            missing.append("availability")
+        _log_warning(
+            f"[WARN] {kind} missing {', '.join(missing)} via {used_source} ({url})"
+        )
     return result
 
 

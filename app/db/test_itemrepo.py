@@ -35,13 +35,13 @@ def test_get_items_when_file_exists(sample_items):
 
 def test_save_items(sample_items):
     items = [Item(**item) for item in sample_items]
-    m = mock_open()
-    with patch("builtins.open", m), patch("os.path.exists", return_value=True):
-        repo = ItemRepository("dummy_path")
+    repo = ItemRepository("dummy_path")
+    with patch.object(repo, "_backup_current") as backup_mock, patch.object(
+        repo, "_atomic_write_json"
+    ) as write_mock:
         repo.save_items(items)
-        m.assert_called_once_with("dummy_path", "w+")
-        written_data = "".join(args[0] for args, _ in m().write.call_args_list)
-        assert written_data == json.dumps(sample_items)
+        backup_mock.assert_called_once()
+        write_mock.assert_called_once_with("dummy_path", sample_items)
 
 
 def test_can_get_items_as_json(sample_items):
@@ -60,12 +60,13 @@ def test_get_items_when_file_does_not_exist_returns_blank_list():
 
 
 def test_create_dir_if_not_exists():
-    with patch("os.path.exists", return_value=False), patch("os.makedirs") as m, patch(
-        "builtins.open"
-    ):
-        repo = ItemRepository("data/dummy_path")
+    repo = ItemRepository("data/dummy_path")
+    with patch("os.path.exists", return_value=False), patch("os.makedirs") as m, patch.object(
+        repo, "_backup_current"
+    ), patch.object(repo, "_atomic_write_json") as write_mock:
         repo.save_items([])
         m.assert_called_once_with("data")
+        write_mock.assert_called_once()
 
 
 def test_can_get_latest_price():

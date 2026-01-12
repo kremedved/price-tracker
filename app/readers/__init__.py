@@ -72,12 +72,13 @@ def _is_generic_bot_challenge(html: str) -> bool:
             "cf-challenge",
             "just a moment",
             "__cf_chl",
-            "captcha",
             "hcaptcha",
-            "recaptcha",
+            "g-recaptcha",
+            "recaptcha/api2",
             "verify you are human",
             "human verification",
             "attention required",
+            "turnstile",
         )
     )
 

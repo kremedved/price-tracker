@@ -329,11 +329,11 @@ def _is_bot_challenge(html: str) -> bool:
     return any(
         token in h
         for token in (
-            "captcha",
-            "recaptcha",
             "hcaptcha",
             "cf-challenge",
             "turnstile",
+            "g-recaptcha",
+            "recaptcha/api2",
             "verify you are human",
             "human verification",
             "attention required",
@@ -427,11 +427,15 @@ def get_price(url: str, client: httpx.Client) -> float:
     if price is None:
         price = _price_from_fallback(html)
 
-    if price is None or _is_bot_challenge(html):
+    if price is None:
         if _use_local_selenium():
             selenium_price, _, saw_challenge = _status_from_selenium(url)
             if selenium_price is not None:
                 return float(selenium_price)
+            if saw_challenge:
+                from . import ManualCheckRequired
+
+                raise ManualCheckRequired(SITE, url)
         from . import ManualCheckRequired
 
         raise ManualCheckRequired(SITE, url)
@@ -458,16 +462,16 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
         min_weight = 4 if availability is False else 0
         price = _price_from_fallback(html, min_weight=min_weight)
 
-    if price is None or availability is None or _is_bot_challenge(html):
+    if price is None:
         if _use_local_selenium():
             selenium_price, selenium_available, saw_challenge = _status_from_selenium(url)
             if selenium_price is not None:
                 price = selenium_price
             if selenium_available is not None:
                 availability = selenium_available
-            # If we still fail on bot challenge
-            if (price is None and _is_bot_challenge(html)) or saw_challenge:
+            if price is None and (_is_bot_challenge(html) or saw_challenge):
                 from . import ManualCheckRequired
+
                 raise ManualCheckRequired(SITE, url)
         else:
             return None, None

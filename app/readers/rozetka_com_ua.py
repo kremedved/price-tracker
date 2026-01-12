@@ -334,7 +334,6 @@ def _is_bot_challenge(html: str) -> bool:
             "hcaptcha",
             "cf-challenge",
             "turnstile",
-            "cloudflare",
             "verify you are human",
             "human verification",
             "attention required",

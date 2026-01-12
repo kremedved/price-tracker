@@ -71,7 +71,6 @@ def _is_generic_bot_challenge(html: str) -> bool:
         for token in (
             "cf-challenge",
             "just a moment",
-            "cloudflare",
             "__cf_chl",
             "captcha",
             "hcaptcha",

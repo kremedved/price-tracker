@@ -42,6 +42,28 @@ def _selenium_profile_path() -> Optional[str]:
     return os.getenv("GLOBAL_SELENIUM_PROFILE")
 
 
+def _selenium_lightweight_enabled() -> bool:
+    flag = os.getenv("GLOBAL_SELENIUM_LIGHTWEIGHT", "").lower()
+    return flag in ("1", "true", "yes", "on")
+
+
+def _apply_lightweight_prefs(profile, options):
+    prefs = {
+        "permissions.default.image": 2,
+        "media.autoplay.default": 5,
+        "media.autoplay.blocking_policy": 2,
+        "media.autoplay.enabled": False,
+        "dom.ipc.processCount": 1,
+        "network.prefetch-next": False,
+        "browser.sessionstore.resume_from_crash": False,
+    }
+    for key, value in prefs.items():
+        if profile is not None:
+            profile.set_preference(key, value)
+        else:
+            options.set_preference(key, value)
+
+
 def _is_generic_bot_challenge(html: str) -> bool:
     h = html.lower()
     return any(
@@ -80,17 +102,20 @@ class _SeleniumClient:
         profile_path = _selenium_profile_path()
         headless = os.getenv("GLOBAL_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
         self.wait_seconds = int(os.getenv("GLOBAL_SELENIUM_WAIT", "30"))
+        lightweight = _selenium_lightweight_enabled()
 
         options = Options()
         if headless:
             options.add_argument("-headless")
 
         if profile_path:
-            self.driver = webdriver.Firefox(
-                options=options,
-                firefox_profile=FirefoxProfile(profile_path),
-            )
+            profile = FirefoxProfile(profile_path)
+            if lightweight:
+                _apply_lightweight_prefs(profile, options)
+            self.driver = webdriver.Firefox(options=options, firefox_profile=profile)
         else:
+            if lightweight:
+                _apply_lightweight_prefs(None, options)
             self.driver = webdriver.Firefox(options=options)
         self.driver.set_page_load_timeout(30)
 

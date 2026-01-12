@@ -35,13 +35,19 @@ async def main():
                     continue
                 except KeyboardInterrupt:
                     return
-                except Exception:
-                    print("error")
+                except Exception as exc:
+                    print(f"error: {exc}")
                     continue
-                if price is not None:
-                    print(f"UAH {price}")
+                if available is True:
+                    availability_label = "in stock"
+                elif available is False:
+                    availability_label = "out of stock"
                 else:
-                    print("no price")
+                    availability_label = "availability unknown"
+                if price is not None:
+                    print(f"UAH {price} ({availability_label})")
+                else:
+                    print(f"no price ({availability_label})")
                 sleep(2)
                 previous_price = item.latest_price(url)
                 if price is not None and previous_price is not None and price != previous_price:

@@ -462,11 +462,6 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
         from . import ManualCheckRequired
         raise ManualCheckRequired(SITE, f"{url} (blocked: HTTP {r.status_code})")
 
-    # optional: if they returned a “challenge/robot” page
-    if _is_bot_challenge(html):
-        from . import ManualCheckRequired
-        raise ManualCheckRequired(SITE, url)
-
     availability = _availability_from_jsonld(html)
     if availability is None:
         availability = _availability_from_dom(html)

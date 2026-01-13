@@ -354,17 +354,23 @@ def _status_from_selenium(url: str) -> Tuple[Optional[float], Optional[bool], bo
     headless = os.getenv("GLOBAL_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
     wait_seconds = int(os.getenv("GLOBAL_SELENIUM_WAIT", "120"))
     page_load_timeout = int(os.getenv("GLOBAL_SELENIUM_PAGELOAD_TIMEOUT", "30"))
+    page_load_strategy = os.getenv("GLOBAL_SELENIUM_PAGELOAD_STRATEGY", "normal").lower()
 
     options = Options()
     if headless:
         options.add_argument("-headless")
+    if page_load_strategy in ("normal", "eager", "none"):
+        options.page_load_strategy = page_load_strategy
 
     driver = None
     saw_challenge = False
     try:
         driver = webdriver.Firefox(options=options)
         driver.set_page_load_timeout(page_load_timeout)
-        driver.get(url)
+        try:
+            driver.get(url)
+        except Exception:
+            pass
         time.sleep(2)
 
         deadline = time.time() + wait_seconds

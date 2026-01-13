@@ -47,6 +47,13 @@ def _selenium_lightweight_enabled() -> bool:
     return flag in ("1", "true", "yes", "on")
 
 
+def _selenium_page_load_strategy() -> str:
+    value = os.getenv("GLOBAL_SELENIUM_PAGELOAD_STRATEGY", "normal").lower()
+    if value in ("normal", "eager", "none"):
+        return value
+    return "normal"
+
+
 def _apply_lightweight_prefs(profile, options):
     prefs = {
         "permissions.default.image": 2,
@@ -118,10 +125,12 @@ class _SeleniumClient:
         self.content_wait_seconds = int(os.getenv("GLOBAL_SELENIUM_CONTENT_WAIT", "6"))
         self.page_load_timeout = int(os.getenv("GLOBAL_SELENIUM_PAGELOAD_TIMEOUT", "30"))
         lightweight = _selenium_lightweight_enabled()
+        page_load_strategy = _selenium_page_load_strategy()
 
         options = Options()
         if headless:
             options.add_argument("-headless")
+        options.page_load_strategy = page_load_strategy
 
         if profile_path:
             profile = FirefoxProfile(profile_path)
@@ -136,7 +145,10 @@ class _SeleniumClient:
         self.driver.set_page_load_timeout(self.page_load_timeout)
 
     def get(self, url: str, *_, **__):
-        self.driver.get(url)
+        try:
+            self.driver.get(url)
+        except Exception as exc:
+            _log_warning(f"[WARN] selenium navigation failed: {exc} ({url})")
         time.sleep(2)
         deadline = time.time() + self.wait_seconds
         content_deadline = time.time() + self.content_wait_seconds

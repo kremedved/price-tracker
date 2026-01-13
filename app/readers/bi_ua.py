@@ -128,7 +128,23 @@ def _price_from_fallback(html: str) -> Optional[float]:
     return None
 
 
-def _availability_from_jsonld(html: str) -> Optional[bool]:
+
+def _expected_sku_from_url(url: str) -> Optional[str]:
+    # bi.ua product URLs typically end with "-<SKU>.html" where SKU is 5 digits for LEGO.
+    m = re.search(r"-([0-9]{4,6})\.html", url)
+    return m.group(1) if m else None
+
+
+def _availability_from_jsonld(html: str, expected_sku: Optional[str] = None) -> Optional[bool]:
+    """Availability from schema.org JSON-LD, scoped to the current product when possible.
+
+    bi.ua can embed multiple Product JSON-LD blocks (recommendations/variants).
+    If expected_sku is provided, we only consider Product blocks matching it (sku/mpn/gtin/name).
+    Returns:
+      - True  if any matching offer is InStock/Available
+      - False if matching offers are present but all indicate OutOfStock/PreOrder-like
+      - None  if no matching product/offers were found
+    """
     scripts = re.findall(
         r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
         html,
@@ -136,6 +152,21 @@ def _availability_from_jsonld(html: str) -> Optional[bool]:
     )
 
     statuses: list[bool] = []
+
+    def _matches_expected(prod: dict) -> bool:
+        if not expected_sku:
+            return True
+        exp = str(expected_sku)
+        for k in ("sku", "mpn", "gtin", "gtin13", "productID", "productId"):
+            v = prod.get(k)
+            if isinstance(v, (int, float)):
+                v = str(int(v))
+            if isinstance(v, str) and exp in v:
+                return True
+        name = prod.get("name")
+        if isinstance(name, str) and exp in name:
+            return True
+        return False
 
     for raw in scripts:
         raw = ihtml.unescape(raw).strip()
@@ -147,6 +178,8 @@ def _availability_from_jsonld(html: str) -> Optional[bool]:
             continue
 
         for d in _walk(data):
+            if not isinstance(d, dict):
+                continue
             typ = d.get("@type")
             is_product = (
                 (isinstance(typ, str) and typ.lower() == "product")
@@ -157,65 +190,70 @@ def _availability_from_jsonld(html: str) -> Optional[bool]:
             )
             if not is_product:
                 continue
+            if not _matches_expected(d):
+                continue
 
             offers = d.get("offers")
             if isinstance(offers, list):
-                offers = next((o for o in offers if isinstance(o, dict)), None)
-            if not isinstance(offers, dict):
-                continue
+                # Sometimes they provide multiple offers (pickup/delivery), take all.
+                offer_list = [o for o in offers if isinstance(o, dict)]
+            elif isinstance(offers, dict):
+                offer_list = [offers]
+            else:
+                offer_list = []
 
-            availability = offers.get("availability")
-            if isinstance(availability, dict):
-                availability = availability.get("@id") or availability.get("url")
-            if not isinstance(availability, str):
-                continue
+            for offer in offer_list:
+                availability = offer.get("availability")
+                if isinstance(availability, dict):
+                    availability = availability.get("@id") or availability.get("url")
+                if not isinstance(availability, str):
+                    continue
 
-            a = availability.lower()
+                a = availability.lower()
 
-            # Treat pre-order as NOT in stock.
-            if "preorder" in a or "pre_order" in a or "presale" in a:
-                statuses.append(False)
-                continue
+                # Treat pre-order as NOT in stock (user requirement).
+                if "preorder" in a or "pre_order" in a or "presale" in a:
+                    statuses.append(False)
+                    continue
 
-            if "outofstock" in a:
-                statuses.append(False)
-                continue
-            if "instock" in a:
-                statuses.append(True)
-                continue
-
-            if a.strip() in {"outofstock", "out_of_stock"}:
-                statuses.append(False)
-            if a.strip() in {"instock", "in_stock", "available"}:
-                statuses.append(True)
+                if "outofstock" in a or a.strip() in {"outofstock", "out_of_stock"}:
+                    statuses.append(False)
+                    continue
+                if "instock" in a or a.strip() in {"instock", "in_stock", "available"}:
+                    statuses.append(True)
+                    continue
 
     if True in statuses:
         return True
-    if False in statuses:
+    if statuses:  # we saw matching offers, but none were InStock
         return False
     return None
 
 
-def _availability_from_html(html: str) -> Optional[bool]:
-    raw = ihtml.unescape(html).lower()
+def _availability_from_html(html: str, expected_sku: Optional[str] = None) -> Optional[bool]:
+    """HTML availability with bias against false 'in stock' from templates/headers."""
+    raw = ihtml.unescape(html).replace("\u00a0", " ").lower()
 
-    # Strong positive signals (add-to-cart / buy)
-    in_found = False
-    in_strong = [
-        r"в\s+кошик",
+    # Focus on the buy/price area to avoid header/footer template noise.
+    anchors = []
+    if expected_sku and expected_sku in raw:
+        anchors.append(raw.find(expected_sku))
+    for needle in ("код товару", "ціна", "price"):
+        i = raw.find(needle)
+        if i != -1:
+            anchors.append(i)
+    anchor = min(anchors) if anchors else -1
+    snippet = raw[max(0, anchor - 2500): anchor + 3500] if anchor != -1 else raw[:12000]
+
+    in_btn = [
         r"додати\s+в\s+кошик",
-        r"добавить\s+в\s+корзину",
-        r"add\s+to\s+cart",
-        r"buy\s+now",
+        r"в\s+кошик",
         r">\s*купити\s*<",
         r">\s*придбати\s*<",
+        r"add\s+to\s+cart",
+        r"buy\s+now",
     ]
-    if any(re.search(p, raw, flags=re.IGNORECASE) for p in in_strong):
-        in_found = True
-
-    # Strong negative signals (out of stock / notify / preorder)
-    out_found = False
-    out_strong = [
+    out_btn = [
         r"повідомити\s+про\s+наявн",
         r"notify\s+me",
         r"нема[є]?\s+в\s+наявност",
@@ -225,15 +263,31 @@ def _availability_from_html(html: str) -> Optional[bool]:
         r"передзамов",
         r"pre[-\s]?order",
     ]
-    if any(re.search(p, raw, flags=re.IGNORECASE) for p in out_strong):
-        out_found = True
 
-    # Inline JSON / data-attributes flags
+    in_found = any(re.search(p, snippet, flags=re.IGNORECASE) for p in in_btn)
+    out_found = any(re.search(p, snippet, flags=re.IGNORECASE) for p in out_btn)
+
+    # If both appear, check whether the buy/add-to-cart control is disabled.
+    if in_found and out_found:
+        # Typical disabled patterns on buttons/inputs
+        disabled_patterns = [
+            r"<button[^>]*disabled",
+            r"class=[\"\\'][^\"\\']*(disabled|is-disabled|btn-disabled)[^\"\\']*[\"\\']",
+            r"aria-disabled\s*=\s*[\"\']true[\"\']",
+        ]
+        disabled = any(re.search(p, snippet, flags=re.IGNORECASE) for p in disabled_patterns)
+        if disabled:
+            return False
+        # Otherwise prefer out-of-stock signal in the purchase area
+        return False
+
+    if out_found:
+        return False
+    if in_found:
+        return True
+
+    # Secondary: look for explicit boolean flags (more trustworthy than plain text).
     out_json = [
-        r'"availability"\s*:\s*"(out_of_stock|not_available|unavailable)"',
-        r'"availabilitystatus"\s*:\s*"(out_of_stock|not_available|unavailable)"',
-        r'"status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
-        r'"sell_status"\s*:\s*"(out_of_stock|not_available|unavailable)"',
         r'"is_available"\s*:\s*false',
         r'"isavailable"\s*:\s*false',
         r'"available"\s*:\s*false',
@@ -243,8 +297,6 @@ def _availability_from_html(html: str) -> Optional[bool]:
         r'data-available\s*=\s*"false"',
     ]
     in_json = [
-        r'"availability"\s*:\s*"(in_stock|available)"',
-        r'"availabilitystatus"\s*:\s*"(in_stock|available)"',
         r'"is_available"\s*:\s*true',
         r'"isavailable"\s*:\s*true',
         r'"available"\s*:\s*true',
@@ -253,45 +305,11 @@ def _availability_from_html(html: str) -> Optional[bool]:
         r'data-availability\s*=\s*"1"',
         r'data-available\s*=\s*"true"',
     ]
-    out_found = out_found or any(re.search(p, raw, flags=re.IGNORECASE) for p in out_json)
-    in_found = in_found or any(re.search(p, raw, flags=re.IGNORECASE) for p in in_json)
-
-    # Light text fallback
-    if not in_found or not out_found:
-        text = _strip_tags_to_text(html).lower()[:12000]
-
-        if not out_found:
-            out_patterns = [
-                r"нема[є]?\s+в\s+наявност",
-                r"нема[є]?\s+в\s+продаж",
-                r"товар\s+відсутн",
-                r"повідомити\s+про\s+наявн",
-                r"нет\s+в\s+наличии",
-                r"out\s+of\s+stock",
-                r"передзамов",
-            ]
-            out_found = any(re.search(p, text, flags=re.IGNORECASE) for p in out_patterns)
-
-        if not in_found:
-            if re.search(r"є\s+в\s+наявност", text, flags=re.IGNORECASE):
-                in_found = True
-            if not in_found:
-                for m in re.finditer(r"в\s+наявност", text, flags=re.IGNORECASE):
-                    prefix = text[max(0, m.start() - 12): m.start()]
-                    if re.search(r"нема|немає|нет", prefix, flags=re.IGNORECASE):
-                        continue
-                    in_found = True
-                    break
-            if not in_found and re.search(r"в\s+продаж", text, flags=re.IGNORECASE):
-                in_found = True
-            if not in_found and re.search(r"in\s+stock", text, flags=re.IGNORECASE):
-                in_found = True
-
-    # Decision: in-stock wins to avoid false negatives from templates.
-    if in_found:
-        return True
-    if out_found:
+    if any(re.search(p, snippet, flags=re.IGNORECASE) for p in out_json):
         return False
+    if any(re.search(p, snippet, flags=re.IGNORECASE) for p in in_json):
+        return True
+
     return None
 
 
@@ -314,9 +332,10 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
     r.raise_for_status()
     html = r.text
 
-    availability = _availability_from_jsonld(html)
+    expected_sku = _expected_sku_from_url(url)
+    availability = _availability_from_jsonld(html, expected_sku=expected_sku)
     if availability is None:
-        availability = _availability_from_html(html)
+        availability = _availability_from_html(html, expected_sku=expected_sku)
 
     price = _price_from_jsonld(html)
     if price is None:

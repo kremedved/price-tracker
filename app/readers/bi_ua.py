@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from typing import Optional, Tuple, Dict, Any
+from typing import Optional, Tuple, Dict, Any, List
 
 import httpx
 
@@ -11,7 +11,7 @@ SITE = "bi.ua"
 
 _HEADERS = {
     "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/120.0.0.0 Safari/537.36"
     ),
@@ -20,141 +20,189 @@ _HEADERS = {
 }
 
 
-def _clean_price_str(s: str) -> Optional[float]:
-    """Converts price string (e.g., '6 999 грн') to float."""
+def _clean_price(s: str) -> Optional[float]:
+    """Parses a price string (e.g. '6 999 грн') into a float."""
     if not s:
         return None
-    # Remove non-numeric characters except dots/commas
+    # Remove all non-digit/non-separator chars
+    # We replace non-breaking spaces (\xa0) and regular spaces
     clean = re.sub(r"[^\d.,]", "", s.replace("\xa0", "").replace(" ", ""))
     if not clean:
         return None
     try:
+        # Replace comma with dot for float conversion
         return float(clean.replace(",", "."))
     except ValueError:
         return None
 
 
-def _extract_json_ld(html_content: str) -> Optional[Dict[str, Any]]:
-    """Finds and returns the Product JSON-LD dictionary."""
-    # Find all script tags with ld+json type
+def _find_product_in_jsonld(data: Any) -> Optional[Dict[str, Any]]:
+    """Recursively searches for a dictionary with @type='Product'."""
+    if isinstance(data, dict):
+        # Check if this dict is the product
+        t = data.get("@type")
+        if isinstance(t, str) and t.lower() == "product":
+            return data
+        if isinstance(t, list) and any(str(x).lower() == "product" for x in t):
+            return data
+        
+        # Bi.ua sometimes uses @graph
+        if "@graph" in data and isinstance(data["@graph"], list):
+            for item in data["@graph"]:
+                res = _find_product_in_jsonld(item)
+                if res:
+                    return res
+                    
+        # Recurse into values
+        for v in data.values():
+            res = _find_product_in_jsonld(v)
+            if res:
+                return res
+                
+    elif isinstance(data, list):
+        for item in data:
+            res = _find_product_in_jsonld(item)
+            if res:
+                return res
+    return None
+
+
+def _extract_from_jsonld(html_content: str) -> Tuple[Optional[float], Optional[bool]]:
+    """Extracts price and availability from JSON-LD schema."""
     scripts = re.findall(
         r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
         html_content,
         flags=re.IGNORECASE | re.DOTALL,
     )
 
-    for script in scripts:
+    for script_content in scripts:
         try:
-            data = json.loads(script)
-            # Handle list of schemas or single schema
-            if isinstance(data, list):
-                for item in data:
-                    if _is_product_schema(item):
-                        return item
-            elif isinstance(data, dict):
-                if _is_product_schema(data):
-                    return data
-                # specific bi.ua case: sometimes wrapped in a graph
-                if "@graph" in data:
-                    for item in data["@graph"]:
-                        if _is_product_schema(item):
-                            return item
-        except json.JSONDecodeError:
+            data = json.loads(script_content)
+            product = _find_product_in_jsonld(data)
+            if not product:
+                continue
+
+            # Extract offers
+            offers = product.get("offers")
+            if isinstance(offers, list):
+                # Take the first offer if it's a list
+                offers = next((o for o in offers if isinstance(o, dict)), None)
+            
+            if not isinstance(offers, dict):
+                continue
+
+            # PRICE
+            price = None
+            price_val = offers.get("price")
+            if price_val is not None:
+                price = _clean_price(str(price_val))
+
+            # AVAILABILITY
+            available = None
+            avail_val = offers.get("availability")
+            if isinstance(avail_val, str):
+                avail_lower = avail_val.lower()
+                if "instock" in avail_lower:
+                    available = True
+                elif "outofstock" in avail_lower or "preorder" in avail_lower:
+                    available = False
+
+            # If we found at least one valid data point, return it
+            # (Availability might be missing in JSON but price present, or vice versa)
+            if price is not None or available is not None:
+                return price, available
+
+        except (json.JSONDecodeError, TypeError, AttributeError):
             continue
-    return None
+
+    return None, None
 
 
-def _is_product_schema(data: Dict[str, Any]) -> bool:
-    """Checks if a JSON dict is a Product schema."""
-    dtype = data.get("@type")
-    if isinstance(dtype, str):
-        return dtype.lower() == "product"
-    if isinstance(dtype, list):
-        return any(t.lower() == "product" for t in dtype if isinstance(t, str))
-    return False
-
-
-def _get_data_from_html_fallback(html_content: str) -> Tuple[Optional[float], Optional[bool]]:
-    """Regex fallback if JSON-LD fails."""
-    
-    # 1. Fallback Price: look for standard bi.ua price classes
+def _extract_from_html(html_content: str) -> Tuple[Optional[float], Optional[bool]]:
+    """Fallback extraction using Regex on HTML classes."""
     price = None
-    # Matches: <p class="goods-info__price-current"> 6 999 <span>
-    price_match = re.search(
-        r'class=["\'][^"\']*(?:price-current|cost__current)[^"\']*["\'][^>]*>([\d\s]+)', 
-        html_content, 
-        re.IGNORECASE
-    )
-    if price_match:
-        price = _clean_price_str(price_match.group(1))
-
-    # 2. Fallback Availability
-    # Default to None (unknown)
-    is_available = None
+    available = None
     
-    html_lower = html_content.lower()
+    # Unescape HTML entities once for regex matching
+    text = html.unescape(html_content)
 
-    # Strong signals for OUT OF STOCK
-    out_signals = [
-        r"немає в наявності",
-        r"повідомити про наявність", # Notify button usually implies out of stock
-        r"товар закінчився",
-        r'class="[^"]*is-unavailable',
-    ]
+    # --- PRICE ---
+    # Look for the specific bi.ua class: goods-info__price-current
+    # Pattern: class="...goods-info__price-current..." ... > 6 999 <span>
+    price_pattern = r'class=["\'][^"\']*goods-info__price-current[^"\']*["\'][^>]*>([\d\s\xa0]+)'
+    m = re.search(price_pattern, text, re.IGNORECASE)
+    if m:
+        price = _clean_price(m.group(1))
     
-    # Strong signals for IN STOCK
-    in_signals = [
-        r"є в наявності",
-        r"купити",          # "Buy" button usually implies in stock
-        r"додати в кошик",  # "Add to cart"
-    ]
+    # Fallback Price: Open Graph or standard meta
+    if price is None:
+        meta_patterns = [
+            r'property=["\']product:price:amount["\'][^>]*content=["\']([\d\.,\s]+)["\']',
+            r'itemprop=["\']price["\'][^>]*content=["\']([\d\.,\s]+)["\']'
+        ]
+        for p in meta_patterns:
+            m_meta = re.search(p, text, re.IGNORECASE)
+            if m_meta:
+                price = _clean_price(m_meta.group(1))
+                if price: break
 
-    if any(re.search(p, html_lower) for p in out_signals):
-        is_available = False
-    elif any(re.search(p, html_lower) for p in in_signals):
-        is_available = True
+    # --- AVAILABILITY ---
+    # 1. Check for specific status classes
+    # is-unavailable usually means out of stock
+    if re.search(r'class=["\'][^"\']*goods-info__availability[^"\']*is-unavailable', text, re.IGNORECASE):
+        available = False
+    # is-available usually means in stock
+    elif re.search(r'class=["\'][^"\']*goods-info__availability[^"\']*is-available', text, re.IGNORECASE):
+        available = True
+    
+    # 2. Check for button text / signals if class check failed
+    if available is None:
+        lower_text = text.lower()
+        
+        # Out of stock signals
+        out_signals = [
+            r"немає в наявності",
+            r"повідомити про наявність",
+            r"pre-order",
+            r"out of stock"
+        ]
+        
+        # In stock signals
+        in_signals = [
+            r"є в наявності",
+            r"додати в кошик",
+            r"купити",
+            r"in stock"
+        ]
 
-    return price, is_available
+        if any(re.search(s, lower_text) for s in out_signals):
+            available = False
+        elif any(re.search(s, lower_text) for s in in_signals):
+            available = True
+
+    return price, available
 
 
 def get_price(url: str, client: httpx.Client) -> float:
     price, _ = get_status(url, client)
     if price is None:
-        raise ValueError(f"Could not extract price from {SITE}")
+        raise ValueError("Could not extract price from bi.ua page.")
     return price
 
 
 def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optional[bool]]:
     r = client.get(url, headers=_HEADERS, follow_redirects=True, timeout=25.0)
     r.raise_for_status()
-    html_content = r.text
+    html_raw = r.text
 
-    # Strategy 1: JSON-LD (Preferred)
-    price = None
-    available = None
-    
-    product_data = _extract_json_ld(html_content)
-    if product_data:
-        offers = product_data.get("offers")
-        if isinstance(offers, dict):
-            # Extract Price
-            price_val = offers.get("price")
-            if price_val:
-                price = float(price_val)
-            
-            # Extract Availability
-            avail_val = offers.get("availability", "")
-            if "InStock" in avail_val:
-                available = True
-            elif "OutOfStock" in avail_val or "PreOrder" in avail_val:
-                available = False
+    # 1. Try JSON-LD (Most reliable)
+    j_price, j_avail = _extract_from_jsonld(html_raw)
 
-    # Strategy 2: HTML Fallback (if JSON missed something)
-    fb_price, fb_avail = _get_data_from_html_fallback(html_content)
-    
-    if price is None:
-        price = fb_price
-    if available is None:
-        available = fb_avail
+    # 2. Try HTML Fallback
+    h_price, h_avail = _extract_from_html(html_raw)
 
-    return price, available
+    # Merge results (JSON-LD takes precedence)
+    final_price = j_price if j_price is not None else h_price
+    final_avail = j_avail if j_avail is not None else h_avail
+
+    return final_price, final_avail

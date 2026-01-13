@@ -135,6 +135,8 @@ def _availability_from_jsonld(html: str) -> Optional[bool]:
         flags=re.IGNORECASE | re.DOTALL,
     )
 
+    statuses: list[bool] = []
+
     for raw in scripts:
         raw = ihtml.unescape(raw).strip()
         if not raw:
@@ -167,21 +169,66 @@ def _availability_from_jsonld(html: str) -> Optional[bool]:
                 availability = availability.get("@id") or availability.get("url")
             if not isinstance(availability, str):
                 continue
-            availability = availability.lower()
-            if "outofstock" in availability:
-                return False
-            if "instock" in availability:
-                return True
 
+            a = availability.lower()
+
+            # Treat pre-order as NOT in stock.
+            if "preorder" in a or "pre_order" in a or "presale" in a:
+                statuses.append(False)
+                continue
+
+            if "outofstock" in a:
+                statuses.append(False)
+                continue
+            if "instock" in a:
+                statuses.append(True)
+                continue
+
+            if a.strip() in {"outofstock", "out_of_stock"}:
+                statuses.append(False)
+            if a.strip() in {"instock", "in_stock", "available"}:
+                statuses.append(True)
+
+    if True in statuses:
+        return True
+    if False in statuses:
+        return False
     return None
 
 
 def _availability_from_html(html: str) -> Optional[bool]:
     raw = ihtml.unescape(html).lower()
 
-    if "повідомити про наявність" in raw:
-        return False
+    # Strong positive signals (add-to-cart / buy)
+    in_found = False
+    in_strong = [
+        r"в\s+кошик",
+        r"додати\s+в\s+кошик",
+        r"добавить\s+в\s+корзину",
+        r"add\s+to\s+cart",
+        r"buy\s+now",
+        r">\s*купити\s*<",
+        r">\s*придбати\s*<",
+    ]
+    if any(re.search(p, raw, flags=re.IGNORECASE) for p in in_strong):
+        in_found = True
 
+    # Strong negative signals (out of stock / notify / preorder)
+    out_found = False
+    out_strong = [
+        r"повідомити\s+про\s+наявн",
+        r"notify\s+me",
+        r"нема[є]?\s+в\s+наявност",
+        r"товар\s+відсутн",
+        r"нет\s+в\s+наличии",
+        r"out\s+of\s+stock",
+        r"передзамов",
+        r"pre[-\s]?order",
+    ]
+    if any(re.search(p, raw, flags=re.IGNORECASE) for p in out_strong):
+        out_found = True
+
+    # Inline JSON / data-attributes flags
     out_json = [
         r'"availability"\s*:\s*"(out_of_stock|not_available|unavailable)"',
         r'"availabilitystatus"\s*:\s*"(out_of_stock|not_available|unavailable)"',
@@ -206,49 +253,45 @@ def _availability_from_html(html: str) -> Optional[bool]:
         r'data-availability\s*=\s*"1"',
         r'data-available\s*=\s*"true"',
     ]
-    out_found = any(re.search(pattern, raw, flags=re.IGNORECASE) for pattern in out_json)
-    in_found = any(re.search(pattern, raw, flags=re.IGNORECASE) for pattern in in_json)
-    if out_found and not in_found:
-        return False
-    if in_found and not out_found:
+    out_found = out_found or any(re.search(p, raw, flags=re.IGNORECASE) for p in out_json)
+    in_found = in_found or any(re.search(p, raw, flags=re.IGNORECASE) for p in in_json)
+
+    # Light text fallback
+    if not in_found or not out_found:
+        text = _strip_tags_to_text(html).lower()[:12000]
+
+        if not out_found:
+            out_patterns = [
+                r"нема[є]?\s+в\s+наявност",
+                r"нема[є]?\s+в\s+продаж",
+                r"товар\s+відсутн",
+                r"повідомити\s+про\s+наявн",
+                r"нет\s+в\s+наличии",
+                r"out\s+of\s+stock",
+                r"передзамов",
+            ]
+            out_found = any(re.search(p, text, flags=re.IGNORECASE) for p in out_patterns)
+
+        if not in_found:
+            if re.search(r"є\s+в\s+наявност", text, flags=re.IGNORECASE):
+                in_found = True
+            if not in_found:
+                for m in re.finditer(r"в\s+наявност", text, flags=re.IGNORECASE):
+                    prefix = text[max(0, m.start() - 12): m.start()]
+                    if re.search(r"нема|немає|нет", prefix, flags=re.IGNORECASE):
+                        continue
+                    in_found = True
+                    break
+            if not in_found and re.search(r"в\s+продаж", text, flags=re.IGNORECASE):
+                in_found = True
+            if not in_found and re.search(r"in\s+stock", text, flags=re.IGNORECASE):
+                in_found = True
+
+    # Decision: in-stock wins to avoid false negatives from templates.
+    if in_found:
         return True
-    if out_found and in_found:
-        return None
-
-    text = _strip_tags_to_text(html).lower()
-    text = text[:12000]
-    out_patterns = [
-        r"нема[є]?\s+в\s+наявност",
-        r"нема[є]?\s+в\s+продаж",
-        r"товар\s+відсутн",
-        r"повідомити\s+про\s+наявн",
-        r"нет\s+в\s+наличии",
-        r"out\s+of\s+stock",
-    ]
-    out_found = any(re.search(pattern, text, flags=re.IGNORECASE) for pattern in out_patterns)
-
-    in_found = False
-    if re.search(r"є\s+в\s+наявност", text, flags=re.IGNORECASE):
-        in_found = True
-    if not in_found:
-        for match in re.finditer(r"в\s+наявност", text, flags=re.IGNORECASE):
-            prefix = text[max(0, match.start() - 12): match.start()]
-            if re.search(r"нема|немає|нет", prefix, flags=re.IGNORECASE):
-                continue
-            in_found = True
-            break
-    if not in_found and re.search(r"в\s+продаж", text, flags=re.IGNORECASE):
-        in_found = True
-    if not in_found and re.search(r"in\s+stock", text, flags=re.IGNORECASE):
-        in_found = True
-
-    if out_found and not in_found:
+    if out_found:
         return False
-    if in_found and not out_found:
-        return True
-    if out_found and in_found:
-        return None
-
     return None
 
 

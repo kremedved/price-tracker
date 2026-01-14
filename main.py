@@ -11,7 +11,10 @@ os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 
 async def notify(msg: str):
-    await telegram_notifier.notify(msg)
+    try:
+        await telegram_notifier.notify(msg)
+    except Exception as exc:
+        print(f"[WARN] Telegram notify failed: {exc}")
 
 
 async def main():

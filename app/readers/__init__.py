@@ -56,6 +56,7 @@ def _selenium_page_load_strategy() -> str:
 
 def _apply_lightweight_prefs(profile, options):
     prefs = {
+        "browser.privatebrowsing.autostart": False,
         "permissions.default.image": 2,
         "media.autoplay.default": 5,
         "media.autoplay.blocking_policy": 2,

@@ -77,10 +77,11 @@ def _apply_profile_prefs(profile, options):
         "places.history.enabled": True,
     }
     for key, value in prefs.items():
+        options.set_preference(key, value)
         if profile is not None:
             profile.set_preference(key, value)
-        else:
-            options.set_preference(key, value)
+    if profile is not None:
+        profile.update_preferences()
 
 
 def _is_generic_bot_challenge(html: str) -> bool:

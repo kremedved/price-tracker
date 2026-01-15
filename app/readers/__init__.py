@@ -56,7 +56,6 @@ def _selenium_page_load_strategy() -> str:
 
 def _apply_lightweight_prefs(profile, options):
     prefs = {
-        "browser.privatebrowsing.autostart": False,
         "permissions.default.image": 2,
         "media.autoplay.default": 5,
         "media.autoplay.blocking_policy": 2,
@@ -64,6 +63,18 @@ def _apply_lightweight_prefs(profile, options):
         "dom.ipc.processCount": 1,
         "network.prefetch-next": False,
         "browser.sessionstore.resume_from_crash": False,
+    }
+    for key, value in prefs.items():
+        if profile is not None:
+            profile.set_preference(key, value)
+        else:
+            options.set_preference(key, value)
+
+
+def _apply_profile_prefs(profile, options):
+    prefs = {
+        "browser.privatebrowsing.autostart": False,
+        "places.history.enabled": True,
     }
     for key, value in prefs.items():
         if profile is not None:
@@ -135,11 +146,13 @@ class _SeleniumClient:
 
         if profile_path:
             profile = FirefoxProfile(profile_path)
+            _apply_profile_prefs(profile, options)
             if lightweight:
                 _apply_lightweight_prefs(profile, options)
             options.profile = profile
             self.driver = webdriver.Firefox(options=options)
         else:
+            _apply_profile_prefs(None, options)
             if lightweight:
                 _apply_lightweight_prefs(None, options)
             self.driver = webdriver.Firefox(options=options)

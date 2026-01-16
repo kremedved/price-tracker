@@ -168,12 +168,19 @@ class _SeleniumClient:
         deadline = time.time() + self.wait_seconds
         content_deadline = time.time() + self.content_wait_seconds
         html = self.driver.page_source
+        best_html = None
         while time.time() < deadline:
+            if _page_looks_ready(html):
+                best_html = html
             if _is_generic_bot_challenge(html):
+                if best_html is not None:
+                    html = best_html
+                    break
                 time.sleep(2)
                 html = self.driver.page_source
                 continue
-            if _page_looks_ready(html):
+            if best_html is not None:
+                html = best_html
                 break
             if time.time() < content_deadline:
                 time.sleep(1)

@@ -314,6 +314,18 @@ def _status_from_selenium(url: str) -> Tuple[Optional[float], Optional[bool], bo
                 
     return price, available, saw_challenge
 
+# --- Global Selenium Hook ---
+
+def _global_selenium_enabled() -> bool:
+    flag = os.getenv("GLOBAL_SELENIUM_FALLBACK", "").lower()
+    if flag in ("1", "true", "yes", "on"):
+        return True
+    return bool(os.getenv("GLOBAL_SELENIUM_PROFILE"))
+
+
+def _using_selenium_client(client: httpx.Client) -> bool:
+    return hasattr(client, "driver")
+
 # --- Main Interface ---
 
 def get_price(url: str, client: httpx.Client) -> float:
@@ -333,7 +345,11 @@ def get_price(url: str, client: httpx.Client) -> float:
 
     # 3. Selenium Fallback
     # Trigger if price missing OR if we detect a bot wall
-    if price is None or _is_bot_challenge(html):
+    needs_selenium = price is None or _is_bot_challenge(html)
+    if needs_selenium and _global_selenium_enabled() and not _using_selenium_client(client):
+        # Let the global selenium fallback handle this URL to avoid spawning a new browser.
+        raise RuntimeError("global selenium fallback required")
+    if needs_selenium:
         sel_price, _, saw_challenge = _status_from_selenium(url)
         if sel_price is not None:
             return float(sel_price)
@@ -372,7 +388,11 @@ def get_status(url: str, client: httpx.Client) -> Tuple[Optional[float], Optiona
     # 3. Selenium Fallback
     need_selenium = (price is None) or (avail is None) or _is_bot_challenge(html)
     
-    if need_selenium:
+    if need_selenium and _global_selenium_enabled() and not _using_selenium_client(client):
+        # Let the global selenium fallback handle this URL to avoid spawning a new browser.
+        raise RuntimeError("global selenium fallback required")
+
+    if need_selenium and not _using_selenium_client(client):
         sel_price, sel_avail, saw_challenge = _status_from_selenium(url)
         
         if sel_price is not None:

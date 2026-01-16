@@ -109,6 +109,58 @@ def _selenium_page_load_strategy() -> str:
     return "normal"
 
 
+def _global_http_timeout() -> Optional[float]:
+    value = os.getenv("GLOBAL_HTTP_TIMEOUT", "").strip()
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+class _TimeoutHttpClient:
+    def __init__(self, client: httpx.Client, timeout: float):
+        self._client = client
+        self._timeout = timeout
+
+    def request(self, *args, **kwargs):
+        kwargs["timeout"] = self._timeout
+        return self._client.request(*args, **kwargs)
+
+    def get(self, *args, **kwargs):
+        kwargs["timeout"] = self._timeout
+        return self._client.get(*args, **kwargs)
+
+    def post(self, *args, **kwargs):
+        kwargs["timeout"] = self._timeout
+        return self._client.post(*args, **kwargs)
+
+    def close(self):
+        return self._client.close()
+
+    def __enter__(self):
+        self._client.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return self._client.__exit__(exc_type, exc, tb)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
+def _apply_global_http_timeout(client: httpx.Client):
+    timeout = _global_http_timeout()
+    if timeout is None:
+        return client
+    if hasattr(client, "driver"):
+        return client
+    if isinstance(client, _TimeoutHttpClient):
+        return client
+    return _TimeoutHttpClient(client, timeout)
+
+
 def _apply_lightweight_prefs(profile, options):
     prefs = {
         "permissions.default.image": 2,
@@ -306,6 +358,7 @@ def _log_warning(message: str):
 def _get_price_with_source(
     url: str, client: httpx.Client
 ) -> tuple[Optional[float], str]:
+    client = _apply_global_http_timeout(client)
     kind = url.split("/")[2]
     extract_price = get_price_extractor(kind)
     used_source = "http"
@@ -364,6 +417,7 @@ def get_price(url: str, client: Optional[httpx.Client] = None) -> float:
     should_create_local_client = client is None
     if should_create_local_client:
         client = httpx.Client()
+    client = _apply_global_http_timeout(client)
     price, source = _get_price_with_source(url, client)
     if price is None:
         kind = url.split("/")[2]
@@ -379,6 +433,7 @@ def get_status(
     should_create_local_client = client is None
     if should_create_local_client:
         client = httpx.Client()
+    client = _apply_global_http_timeout(client)
     kind = url.split("/")[2]
     extract_status = get_status_extractor(kind)
     used_source = "http"

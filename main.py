@@ -25,13 +25,13 @@ async def main():
             if not item.urls:
                 continue
             for url in item.urls:
-                current_time = datetime.now()
-                fetch_timestamp = current_time.replace(microsecond=0).isoformat() + "Z"
-                print(f"[{current_time}] Checking {item.name} @ {url}...", end="")
+                start_time = datetime.now()
+                fetch_timestamp = start_time.replace(microsecond=0).isoformat() + "Z"
+                print(f"[{start_time}] Checking {item.name} @ {url}...", flush=True)
                 try:
                     price, available = get_item_status_with_retries(url, client=client)
                 except ManualCheckRequired as exc:
-                    print("manual check required")
+                    print("manual check required", flush=True)
                     if (item.name, url) not in notified_manual_checks:
                         await notify(str(exc))
                         notified_manual_checks.add((item.name, url))
@@ -39,8 +39,9 @@ async def main():
                 except KeyboardInterrupt:
                     return
                 except Exception as exc:
-                    print(f"error: {exc}")
+                    print(f"error: {exc}", flush=True)
                     continue
+                elapsed = (datetime.now() - start_time).total_seconds()
                 if available is True:
                     availability_label = "in stock"
                 elif available is False:
@@ -48,9 +49,9 @@ async def main():
                 else:
                     availability_label = "availability unknown"
                 if price is not None:
-                    print(f"UAH {price} ({availability_label})")
+                    print(f"UAH {price} ({availability_label}) in {elapsed:.1f}s", flush=True)
                 else:
-                    print(f"no price ({availability_label})")
+                    print(f"no price ({availability_label}) in {elapsed:.1f}s", flush=True)
                 sleep(2)
                 previous_price = item.latest_price(url)
                 if price is not None and previous_price is not None and price != previous_price:

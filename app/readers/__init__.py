@@ -3,6 +3,7 @@ import importlib
 import os
 import time
 import atexit
+import configparser
 from typing import Protocol, Optional, Tuple
 import httpx
 
@@ -38,8 +39,62 @@ def _selenium_fallback_enabled() -> bool:
     return bool(os.getenv("GLOBAL_SELENIUM_PROFILE"))
 
 
+def _resolve_profile_from_ini(profile_name: str) -> Optional[str]:
+    base_dir = Path.home() / ".mozilla" / "firefox"
+    ini_path = base_dir / "profiles.ini"
+    if not ini_path.is_file():
+        return None
+    parser = configparser.RawConfigParser()
+    parser.read(ini_path)
+    profiles = []
+    for section in parser.sections():
+        if not section.startswith("Profile"):
+            continue
+        name = parser.get(section, "Name", fallback="")
+        path_value = parser.get(section, "Path", fallback="")
+        if not path_value:
+            continue
+        is_relative = parser.get(section, "IsRelative", fallback="1") == "1"
+        full_path = base_dir / path_value if is_relative else Path(path_value)
+        profiles.append((name, path_value, full_path))
+        if profile_name in (name, path_value, full_path.name):
+            return str(full_path)
+    if profile_name in ("default", "default-esr"):
+        for section in parser.sections():
+            if section.startswith("Install"):
+                default_path = parser.get(section, "Default", fallback="")
+                if default_path:
+                    candidate = base_dir / default_path
+                    if candidate.is_dir():
+                        return str(candidate)
+        for section in parser.sections():
+            if section.startswith("Profile") and parser.get(section, "Default", fallback="0") == "1":
+                path_value = parser.get(section, "Path", fallback="")
+                if not path_value:
+                    continue
+                is_relative = parser.get(section, "IsRelative", fallback="1") == "1"
+                full_path = base_dir / path_value if is_relative else Path(path_value)
+                return str(full_path)
+    return None
+
+
 def _selenium_profile_path() -> Optional[str]:
-    return os.getenv("GLOBAL_SELENIUM_PROFILE")
+    raw = os.getenv("GLOBAL_SELENIUM_PROFILE", "").strip()
+    if not raw:
+        return None
+    expanded = os.path.expanduser(os.path.expandvars(raw))
+    path = Path(expanded)
+    if path.is_dir():
+        return str(path)
+    if not path.is_absolute():
+        candidate = Path.home() / ".mozilla" / "firefox" / expanded
+        if candidate.is_dir():
+            return str(candidate)
+    resolved = _resolve_profile_from_ini(expanded)
+    if resolved:
+        return resolved
+    print(f"[WARN] selenium profile not found: {raw}")
+    return None
 
 
 def _selenium_lightweight_enabled() -> bool:
@@ -71,17 +126,39 @@ def _apply_lightweight_prefs(profile, options):
             options.set_preference(key, value)
 
 
+_PROFILE_PREFS = {
+    "browser.privatebrowsing.autostart": False,
+    "places.history.enabled": True,
+}
+
+
 def _apply_profile_prefs(profile, options):
-    prefs = {
-        "browser.privatebrowsing.autostart": False,
-        "places.history.enabled": True,
-    }
-    for key, value in prefs.items():
+    for key, value in _PROFILE_PREFS.items():
         options.set_preference(key, value)
         if profile is not None:
             profile.set_preference(key, value)
     if profile is not None:
         profile.update_preferences()
+
+
+def _force_profile_user_prefs(profile_path: str) -> None:
+    profile_dir = Path(profile_path)
+    if not profile_dir.is_dir():
+        return
+    user_js = profile_dir / "user.js"
+    existing_lines = []
+    if user_js.is_file():
+        existing_lines = user_js.read_text().splitlines()
+    filtered = []
+    for line in existing_lines:
+        stripped = line.strip()
+        if any(stripped.startswith(f'user_pref("{key}"') for key in _PROFILE_PREFS):
+            continue
+        filtered.append(line)
+    for key, value in _PROFILE_PREFS.items():
+        js_value = "true" if value is True else "false"
+        filtered.append(f'user_pref("{key}", {js_value});')
+    user_js.write_text("\n".join(filtered) + "\n")
 
 
 def _is_generic_bot_challenge(html: str) -> bool:
@@ -130,7 +207,6 @@ class _SeleniumClient:
     def __init__(self):
         from selenium import webdriver
         from selenium.webdriver.firefox.options import Options
-        from selenium.webdriver.firefox.firefox_profile import FirefoxProfile
 
         profile_path = _selenium_profile_path()
         headless = os.getenv("GLOBAL_SELENIUM_HEADLESS", "true").lower() in ("1", "true", "yes")
@@ -146,11 +222,13 @@ class _SeleniumClient:
         options.page_load_strategy = page_load_strategy
 
         if profile_path:
-            profile = FirefoxProfile(profile_path)
-            _apply_profile_prefs(profile, options)
+            _force_profile_user_prefs(profile_path)
+            _apply_profile_prefs(None, options)
             if lightweight:
-                _apply_lightweight_prefs(profile, options)
-            options.profile = profile
+                _apply_lightweight_prefs(None, options)
+            options.add_argument("-profile")
+            options.add_argument(profile_path)
+            options.add_argument("-no-remote")
             self.driver = webdriver.Firefox(options=options)
         else:
             _apply_profile_prefs(None, options)

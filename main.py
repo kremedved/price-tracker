@@ -1,4 +1,5 @@
 import os
+import random
 from time import sleep
 from datetime import datetime
 import asyncio
@@ -8,6 +9,26 @@ from app.db import item_service
 from app.readers import get_item_status_with_retries, ManualCheckRequired
 
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+
+def _url_delay_seconds() -> float:
+    fixed = os.getenv("URL_DELAY_SECONDS", "").strip()
+    if fixed:
+        try:
+            return max(0.0, float(fixed))
+        except ValueError:
+            return 0.0
+    min_raw = os.getenv("URL_DELAY_MIN_SECONDS", "").strip()
+    max_raw = os.getenv("URL_DELAY_MAX_SECONDS", "").strip()
+    if not (min_raw or max_raw):
+        return 2.0
+    try:
+        min_delay = float(min_raw) if min_raw else 0.0
+        max_delay = float(max_raw) if max_raw else min_delay
+    except ValueError:
+        return 2.0
+    if max_delay < min_delay:
+        min_delay, max_delay = max_delay, min_delay
+    return random.uniform(max(0.0, min_delay), max(0.0, max_delay))
 
 
 async def notify(msg: str):
@@ -82,6 +103,7 @@ async def main():
                     ):
                         msg = f"{item.name} is back in stock at {url}."
                         await notify(msg)
+                sleep(_url_delay_seconds())
             item_service.update_item(index, item)
 
 

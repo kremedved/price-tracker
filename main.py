@@ -53,9 +53,6 @@ async def main():
                     price, available = get_item_status_with_retries(url, client=client)
                 except ManualCheckRequired as exc:
                     print("manual check required", flush=True)
-                    if (item.name, url) not in notified_manual_checks:
-                        await notify(str(exc))
-                        notified_manual_checks.add((item.name, url))
                     continue
                 except KeyboardInterrupt:
                     return
@@ -101,7 +98,13 @@ async def main():
                         and available is True
                         and previous_availability is False
                     ):
-                        msg = f"{item.name} is back in stock at {url}."
+                        price_for_message = price
+                        if price_for_message is None:
+                            price_for_message = item.latest_price(url)
+                        if price_for_message is not None:
+                            msg = f"{item.name} is back in stock at {url} for UAH {price_for_message}."
+                        else:
+                            msg = f"{item.name} is back in stock at {url}."
                         await notify(msg)
                 sleep(_url_delay_seconds())
             item_service.update_item(index, item)
